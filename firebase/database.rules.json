@@ -1,0 +1,23 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "lists": {
+      "$code": {
+        ".read": "$code.length >= 20",
+        ".write": "$code.length >= 20",
+        "items": {
+          "$id": {
+            ".validate": "newData.hasChildren(['text', 'at']) && newData.child('text').isString() && newData.child('text').val().length <= 200 && newData.child('at').isNumber()"
+          }
+        },
+        "notes": {
+          ".validate": "newData.child('text').isString() && newData.child('text').val().length <= 20000"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

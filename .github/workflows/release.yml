@@ -1,0 +1,49 @@
+name: Release
+
+# Push a tag like v0.2.0 to build the installer and publish a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      VPK_VERSION: 1.2.161
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Read version from tag
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          "VERSION=$v" >> $env:GITHUB_ENV
+
+      - name: Publish app
+        run: dotnet publish src/ToDuneList/ToDuneList.csproj -c Release -r win-x64 --no-self-contained -p:Version=${{ env.VERSION }} -o publish
+
+      - name: Install Velopack CLI
+        run: dotnet tool install -g vpk --version ${{ env.VPK_VERSION }}
+
+      - name: Fetch previous release (for small delta updates)
+        continue-on-error: true
+        run: vpk download github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} -o releases
+
+      - name: Build installer
+        run: >
+          vpk pack -u ToDuneList -v ${{ env.VERSION }} -p publish -e ToDuneList.exe -o releases
+          --packTitle "To-Dune List" --packAuthors "To-Dune List" -i src/ToDuneList/Assets/app.ico
+          -f net8.0-x64-desktop -r win-x64
+
+      - name: Publish GitHub release
+        run: >
+          vpk upload github -o releases --repoUrl https://github.com/${{ github.repository }}
+          --token ${{ secrets.GITHUB_TOKEN }} --publish --merge
+          --releaseName "To-Dune List ${{ env.VERSION }}" --tag ${{ github.ref_name }}

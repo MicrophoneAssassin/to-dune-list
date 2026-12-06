@@ -1,0 +1,688 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Velopack;
+using Velopack.Sources;
+using WinForms = System.Windows.Forms;
+
+namespace ToDuneList;
+
+public partial class MainWindow : Window
+{
+    private const string RepoUrl = "https://github.com/MicrophoneAssassin/to-dune-list";
+    private const int HotkeyId = 1;
+
+    private enum Mode { Edit, Pinned }
+
+    private readonly AppSettings _settings = AppSettings.Load();
+    private readonly ObservableCollection<ItemVM> _open = new();
+    private readonly ObservableCollection<ItemVM> _done = new();
+    private readonly Dictionary<string, ItemVM> _items = new();
+    private readonly DispatcherTimer _notesTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
+    private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly SemaphoreSlim _notesLock = new(1, 1);
+
+    private SyncClient? _sync;
+    private JsonObject _tree = new();
+    private IntPtr _hwnd;
+    private IntPtr _prevForeground;
+    private Mode _mode = Mode.Edit;
+    private bool _quitting, _notesDirty, _applyingRemote, _capturingHotkey, _hotkeyOk;
+    private string _tab = "list";
+    private List<(string Id, JsonNode Data)> _lastDeleted = new();
+    private WinForms.NotifyIcon? _tray;
+    private WinForms.ToolStripMenuItem? _updateItem;
+    private UpdateManager? _updates;
+    private UpdateInfo? _pendingUpdate;
+    private string _statusBase = "";
+
+    public MainWindow(EventWaitHandle showSignal)
+    {
+        InitializeComponent();
+        OpenList.ItemsSource = _open;
+        DoneList.ItemsSource = _done;
+
+        Width = _settings.Width; Height = _settings.Height;
+        var work = SystemParameters.WorkArea;
+        Left = _settings.Left ?? work.Right - Width - 24;
+        Top = _settings.Top ?? work.Top + 24;
+        if (Left > SystemParameters.VirtualScreenWidth - 80 || Top > SystemParameters.VirtualScreenHeight - 80 || Left < SystemParameters.VirtualScreenLeft - Width + 80)
+        { Left = work.Right - Width - 24; Top = work.Top + 24; }
+
+        _notesTimer.Tick += (_, _) => { _notesTimer.Stop(); _ = SaveNotesAsync(); };
+        _undoTimer.Tick += (_, _) => { _undoTimer.Stop(); UndoBtn.Visibility = Visibility.Collapsed; SetStatus(null); };
+
+        ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => Dispatcher.BeginInvoke(() => EnterEdit()), null, -1, false);
+
+        SourceInitialized += OnSourceInitialized;
+        Loaded += OnLoaded;
+        Deactivated += (_, _) => { if (_mode == Mode.Edit && _sync != null && !_capturingHotkey && SetupPanel.Visibility != Visibility.Visible) EnterPinned(restoreFocus: false); };
+        KeyDown += (_, e) => { if (e.Key == Key.Escape && !_capturingHotkey && _sync != null) { EnterPinned(restoreFocus: true); e.Handled = true; } };
+        Closing += (_, e) => { if (!_quitting) { e.Cancel = true; HideOverlay(); } };
+    }
+
+    // ------------------------------------------------------------ startup
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        _hwnd = new WindowInteropHelper(this).Handle;
+        Native.SetExStyle(_hwnd, Native.GetExStyle(_hwnd) | Native.WS_EX_TOOLWINDOW);
+        HwndSource.FromHwnd(_hwnd).AddHook(WndProc);
+        RegisterHotkey();
+        SetupTray();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        OpacitySlider.Value = _settings.PinnedOpacity;
+        ShowTab(_settings.Tab);
+        if (!string.IsNullOrWhiteSpace(_settings.ListUrl) && SyncClient.LooksValid(_settings.ListUrl))
+        {
+            Connect(_settings.ListUrl!);
+            EnterPinned(restoreFocus: false);
+        }
+        else
+        {
+            ShowSetup();
+            EnterEdit();
+        }
+        _ = CheckForUpdatesAsync();
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == Native.WM_HOTKEY && wParam.ToInt32() == HotkeyId)
+        {
+            handled = true;
+            if (!IsVisible || _mode == Mode.Pinned) EnterEdit();
+            else EnterPinned(restoreFocus: true);
+        }
+        return IntPtr.Zero;
+    }
+
+    // ------------------------------------------------------------ overlay modes
+
+    private void EnterEdit()
+    {
+        if (!IsVisible) Show();
+        var fg = Native.GetForegroundWindow();
+        if (fg != _hwnd && fg != IntPtr.Zero) _prevForeground = fg;
+        _mode = Mode.Edit;
+        Native.SetExStyle(_hwnd, (Native.GetExStyle(_hwnd) | Native.WS_EX_TOOLWINDOW) & ~(Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE));
+        Slate.Background = (Brush)FindResource("Panel");
+        Slate.BorderBrush = (Brush)FindResource("Line");
+        ClearDoneBtn.Visibility = Visibility.Visible;
+        HeaderButtons.Visibility = Visibility.Visible;
+        Header.BorderBrush = (Brush)FindResource("Line");
+        ResizeMode = ResizeMode.CanResizeWithGrip;
+        UpdateAddBar();
+        Native.ForceForeground(_hwnd);
+        Activate();
+        FocusInput();
+        SetStatus(null);
+    }
+
+    /// <summary>Puts the caret in the right box once it has been laid out (focusing a just-shown box fails).</summary>
+    private void FocusInput() => Dispatcher.BeginInvoke(() =>
+    {
+        if (_mode != Mode.Edit) return;
+        if (SetupPanel.Visibility == Visibility.Visible) JoinBox.Focus();
+        else if (_tab == "notes") NotesBox.Focus();
+        else AddBox.Focus();
+    }, DispatcherPriority.Input);
+
+    private void EnterPinned(bool restoreFocus)
+    {
+        if (_sync == null) return; // nothing to pin until a list is connected
+        foreach (var vm in _items.Values) vm.Editing = false;
+        if (_notesDirty) { _notesTimer.Stop(); _ = SaveNotesAsync(); }
+        _mode = Mode.Pinned;
+        SettingsPanel.Visibility = Visibility.Collapsed;
+        HeaderButtons.Visibility = Visibility.Collapsed;
+        AddBar.Visibility = Visibility.Collapsed;
+        Header.BorderBrush = Brushes.Transparent;
+        Slate.BorderBrush = Brushes.Transparent;
+        ClearDoneBtn.Visibility = Visibility.Collapsed;
+        ApplyPinnedBackground();
+        ResizeMode = ResizeMode.NoResize;
+        Native.SetExStyle(_hwnd, Native.GetExStyle(_hwnd) | Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW);
+        if (restoreFocus && _prevForeground != IntPtr.Zero && Native.IsWindow(_prevForeground))
+            Native.SetForegroundWindow(_prevForeground);
+        SaveWindowPlacement();
+        SetStatus(null);
+    }
+
+    /// <summary>When pinned only the panel's background fades, so the text stays sharp over the game.</summary>
+    private void ApplyPinnedBackground()
+    {
+        var c = ((SolidColorBrush)FindResource("Panel")).Color;
+        Slate.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * _settings.PinnedOpacity), c.R, c.G, c.B));
+    }
+
+    private void HideOverlay()
+    {
+        if (_mode == Mode.Edit) EnterPinned(restoreFocus: true);
+        SaveWindowPlacement();
+        Hide();
+    }
+
+    private void UpdateAddBar() =>
+        AddBar.Visibility = _mode == Mode.Edit && _tab == "list" && _sync != null && SetupPanel.Visibility != Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
+
+    private void SaveWindowPlacement()
+    {
+        _settings.Left = Left; _settings.Top = Top; _settings.Width = ActualWidth > 0 ? ActualWidth : Width; _settings.Height = ActualHeight > 0 ? ActualHeight : Height;
+        _settings.Save();
+    }
+
+    // ------------------------------------------------------------ hotkey
+
+    private static readonly HashSet<Key> BareKeysAllowed = new()
+    {
+        Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12,
+        Key.F13, Key.F14, Key.F15, Key.F16, Key.F17, Key.F18, Key.F19, Key.F20, Key.F21, Key.F22, Key.F23, Key.F24,
+        Key.Pause, Key.Scroll, Key.Insert, Key.Home, Key.End, Key.PageUp, Key.PageDown,
+    };
+
+    private static string HotkeyLabel(Key key, ModifierKeys mods)
+    {
+        var parts = new List<string>();
+        if (mods.HasFlag(ModifierKeys.Control)) parts.Add("Ctrl");
+        if (mods.HasFlag(ModifierKeys.Shift)) parts.Add("Shift");
+        if (mods.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");
+        if (mods.HasFlag(ModifierKeys.Windows)) parts.Add("Win");
+        parts.Add(key switch { Key.Scroll => "Scroll Lock", Key.PageUp => "Page Up", Key.PageDown => "Page Down", _ => key.ToString() });
+        return string.Join("+", parts);
+    }
+
+    private (Key key, ModifierKeys mods) CurrentHotkey()
+    {
+        var key = Enum.TryParse<Key>(_settings.HotkeyKey, out var k) ? k : Key.F8;
+        var mods = Enum.TryParse<ModifierKeys>(_settings.HotkeyModifiers, out var m) ? m : ModifierKeys.None;
+        return (key, mods);
+    }
+
+    private bool TryRegister(Key key, ModifierKeys mods)
+    {
+        Native.UnregisterHotKey(_hwnd, HotkeyId);
+        uint flags = Native.MOD_NOREPEAT;
+        if (mods.HasFlag(ModifierKeys.Alt)) flags |= Native.MOD_ALT;
+        if (mods.HasFlag(ModifierKeys.Control)) flags |= Native.MOD_CONTROL;
+        if (mods.HasFlag(ModifierKeys.Shift)) flags |= Native.MOD_SHIFT;
+        if (mods.HasFlag(ModifierKeys.Windows)) flags |= Native.MOD_WIN;
+        return Native.RegisterHotKey(_hwnd, HotkeyId, flags, (uint)KeyInterop.VirtualKeyFromKey(key));
+    }
+
+    private void RegisterHotkey()
+    {
+        var (key, mods) = CurrentHotkey();
+        _hotkeyOk = TryRegister(key, mods);
+        HotkeyBtn.Content = HotkeyLabel(key, mods);
+        if (!_hotkeyOk) SetStatus($"{HotkeyLabel(key, mods)} is taken by another app. Pick a new hotkey in Settings.");
+    }
+
+    private void HotkeyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _capturingHotkey = true;
+        Native.UnregisterHotKey(_hwnd, HotkeyId); // so pressing the current key reaches us
+        HotkeyBtn.Content = "Press a key…";
+        HotkeyHint.Text = "Esc to cancel";
+        HotkeyBtn.Focus();
+    }
+
+    private void HotkeyBtn_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (!_capturingHotkey) return;
+        _capturingHotkey = false;
+        RegisterHotkey();
+        HotkeyHint.Text = "Click, then press a key";
+    }
+
+    private void HotkeyBtn_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_capturingHotkey) return;
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
+            return; // wait for the real key
+        _capturingHotkey = false;
+        if (key == Key.Escape) { RegisterHotkey(); HotkeyHint.Text = "Click, then press a key"; return; }
+
+        var mods = Keyboard.Modifiers;
+        if (mods == ModifierKeys.None && !BareKeysAllowed.Contains(key))
+        {
+            RegisterHotkey();
+            HotkeyHint.Text = $"{HotkeyLabel(key, mods)} alone would block typing it in game. Use an F-key, or add Ctrl, Shift or Alt.";
+            return;
+        }
+        if (TryRegister(key, mods))
+        {
+            _settings.HotkeyKey = key.ToString();
+            _settings.HotkeyModifiers = mods.ToString();
+            _settings.Save();
+            _hotkeyOk = true;
+            HotkeyBtn.Content = HotkeyLabel(key, mods);
+            HotkeyHint.Text = "Saved";
+        }
+        else
+        {
+            RegisterHotkey();
+            HotkeyHint.Text = $"{HotkeyLabel(key, mods)} is taken by another app. Try another.";
+        }
+    }
+
+    // ------------------------------------------------------------ tray
+
+    private void SetupTray()
+    {
+        System.Drawing.Icon icon;
+        try
+        {
+            using var s = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico"))!.Stream;
+            icon = new System.Drawing.Icon(s, new System.Drawing.Size(32, 32));
+        }
+        catch { icon = System.Drawing.SystemIcons.Application; }
+
+        var menu = new WinForms.ContextMenuStrip();
+        menu.Items.Add("Edit list", null, (_, _) => Dispatcher.BeginInvoke(() => EnterEdit()));
+        menu.Items.Add("Pin over game", null, (_, _) => Dispatcher.BeginInvoke(() => EnterPinned(true)));
+        menu.Items.Add("Show / hide", null, (_, _) => Dispatcher.BeginInvoke(ToggleVisible));
+        menu.Items.Add("Move to top right", null, (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            var w = SystemParameters.WorkArea; Left = w.Right - ActualWidth - 24; Top = w.Top + 24; SaveWindowPlacement();
+        }));
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        _updateItem = new WinForms.ToolStripMenuItem("Restart to update", null, (_, _) => Dispatcher.BeginInvoke(RestartToUpdate)) { Visible = false };
+        menu.Items.Add(_updateItem);
+        menu.Items.Add("Quit", null, (_, _) => Dispatcher.BeginInvoke(Quit));
+
+        _tray = new WinForms.NotifyIcon { Icon = icon, Text = "To-Dune List", ContextMenuStrip = menu, Visible = true };
+        _tray.MouseClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) Dispatcher.BeginInvoke(ToggleVisible); };
+    }
+
+    private void ToggleVisible()
+    {
+        if (IsVisible) HideOverlay();
+        else EnterEdit();
+    }
+
+    private void Quit()
+    {
+        _quitting = true;
+        SaveWindowPlacement();
+        if (_notesDirty) { try { SaveNotesAsync().Wait(3000); } catch { } }
+        if (_pendingUpdate != null && _updates != null)
+        {
+            try { _updates.WaitExitThenApplyUpdates(_pendingUpdate.TargetFullRelease, silent: true, restart: false); } catch { }
+        }
+        Native.UnregisterHotKey(_hwnd, HotkeyId);
+        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
+        _sync?.Dispose();
+        Application.Current.Shutdown();
+    }
+
+    // ------------------------------------------------------------ updates
+
+    private async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            _updates = new UpdateManager(new GithubSource(RepoUrl, null, false));
+            if (!_updates.IsInstalled) { VersionText.Text = "Development build"; return; }
+            VersionText.Text = $"Version {_updates.CurrentVersion}";
+            var info = await _updates.CheckForUpdatesAsync();
+            if (info == null) return;
+            await _updates.DownloadUpdatesAsync(info);
+            _pendingUpdate = info;
+            if (_updateItem != null) _updateItem.Visible = true;
+            VersionText.Text = $"Version {_updates.CurrentVersion} · {info.TargetFullRelease.Version} installs when you quit";
+        }
+        catch { /* offline or no releases yet: try again next launch */ }
+    }
+
+    private void RestartToUpdate()
+    {
+        if (_pendingUpdate == null || _updates == null) return;
+        _quitting = true;
+        SaveWindowPlacement();
+        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
+        _updates.ApplyUpdatesAndRestart(_pendingUpdate.TargetFullRelease);
+    }
+
+    // ------------------------------------------------------------ sync
+
+    private void Connect(string url)
+    {
+        _sync?.Dispose();
+        _items.Clear(); _open.Clear(); _done.Clear(); _tree = new JsonObject();
+        _applyingRemote = true; NotesBox.Text = ""; _applyingRemote = false; _notesDirty = false;
+        _settings.ListUrl = SyncClient.Normalize(url);
+        _settings.Save();
+        LinkBox.Text = _settings.ListUrl;
+        _sync = new SyncClient(_settings.ListUrl);
+        _sync.Changed += tree => Dispatcher.BeginInvoke(() => ApplySnapshot(tree));
+        _sync.StateChanged += (state, msg) => Dispatcher.BeginInvoke(() => OnSyncState(state, msg));
+        _sync.Start();
+        SetupPanel.Visibility = Visibility.Collapsed;
+        ShowTab(_tab);
+        RefreshEmpty();
+    }
+
+    private void OnSyncState(SyncState state, string? message)
+    {
+        _statusBase = state switch
+        {
+            SyncState.Connecting => "Connecting…",
+            SyncState.Live => _hotkeyOk ? $"Synced · {HotkeyBtn.Content} to edit" : "Synced",
+            SyncState.Offline => "Offline. Retrying…",
+            SyncState.Denied => message ?? "The database refused this list.",
+            _ => "",
+        };
+        if (UndoBtn.Visibility != Visibility.Visible) StatusText.Text = _statusBase;
+    }
+
+    private void SetStatus(string? text) => StatusText.Text = text ?? _statusBase;
+
+    private void ApplySnapshot(JsonObject tree)
+    {
+        _tree = tree;
+        var seen = new HashSet<string>();
+        if (tree["items"] is JsonObject items)
+        {
+            foreach (var (id, node) in items)
+            {
+                if (node is not JsonObject o || o["text"] is not JsonValue tv || !tv.TryGetValue<string>(out var text)) continue;
+                seen.Add(id);
+                if (!_items.TryGetValue(id, out var vm)) _items[id] = vm = new ItemVM(id);
+                vm.Text = text;
+                vm.Done = o["done"] is JsonValue dv && dv.TryGetValue<bool>(out var d) && d;
+                vm.By = Str(o["by"]);
+                vm.DoneBy = Str(o["doneBy"]);
+                vm.At = o["at"] is JsonValue av && av.TryGetValue<double>(out var at) ? at : 0;
+            }
+        }
+        foreach (var gone in _items.Keys.Where(k => !seen.Contains(k)).ToList()) _items.Remove(gone);
+
+        Reconcile(_open, _items.Values.Where(v => !v.Done).OrderBy(v => v.At).ThenBy(v => v.Id).ToList());
+        Reconcile(_done, _items.Values.Where(v => v.Done).OrderBy(v => v.At).ThenBy(v => v.Id).ToList());
+        RefreshEmpty();
+
+        var notes = Str(tree["notes"]?["text"]);
+        if (!_notesDirty && !NotesBox.IsKeyboardFocusWithin && NotesBox.Text != notes)
+        {
+            _applyingRemote = true; NotesBox.Text = notes; _applyingRemote = false;
+        }
+    }
+
+    private static string Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+
+    /// <summary>Makes the collection match the wanted order while keeping existing rows (so an open edit box survives).</summary>
+    private static void Reconcile(ObservableCollection<ItemVM> coll, List<ItemVM> want)
+    {
+        var wantSet = want.ToHashSet();
+        for (int i = coll.Count - 1; i >= 0; i--) if (!wantSet.Contains(coll[i])) coll.RemoveAt(i);
+        for (int i = 0; i < want.Count; i++)
+        {
+            if (i < coll.Count && ReferenceEquals(coll[i], want[i])) continue;
+            int at = coll.IndexOf(want[i]);
+            if (at >= 0) coll.Move(at, i); else coll.Insert(i, want[i]);
+        }
+    }
+
+    private void RefreshEmpty()
+    {
+        EmptyText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DoneHeader.Visibility = _done.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DoneTitle.Text = $"Done ({_done.Count})";
+    }
+
+    private async Task Write(Func<SyncClient, Task> op)
+    {
+        if (_sync == null) return;
+        try { await op(_sync); }
+        catch (UnauthorizedAccessException ex) { SetStatus(ex.Message); }
+        catch { SetStatus("Couldn't save. Check your connection and try again."); }
+    }
+
+    private static double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    private string Me() => string.IsNullOrWhiteSpace(_settings.Name) ? "someone" : _settings.Name.Trim();
+
+    // ------------------------------------------------------------ list actions
+
+    private void AddBox_KeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) { AddCurrent(); e.Handled = true; } }
+    private void Add_Click(object sender, RoutedEventArgs e) => AddCurrent();
+
+    private void AddCurrent()
+    {
+        var text = AddBox.Text.Trim();
+        if (text.Length == 0) return;
+        AddBox.Text = "";
+        var item = new JsonObject { ["text"] = text, ["done"] = false, ["by"] = Me(), ["at"] = Now() };
+        _ = Write(s => s.PutAsync("items/" + SyncClient.NewId(), item));
+        AddBox.Focus();
+    }
+
+    private void Check_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not ItemVM vm) return;
+        bool done = !vm.Done;
+        vm.Done = done; // instant feedback; the stream confirms it
+        var patch = done
+            ? new JsonObject { ["done"] = true, ["doneBy"] = Me(), ["doneAt"] = Now() }
+            : new JsonObject { ["done"] = false, ["doneBy"] = null, ["doneAt"] = null };
+        _ = Write(s => s.PatchAsync("items/" + vm.Id, patch));
+    }
+
+    private void Delete_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not ItemVM vm) return;
+        DeleteItems(new[] { vm }, $"Deleted “{Shorten(vm.Text)}”");
+    }
+
+    private void ClearDone_Click(object sender, RoutedEventArgs e) =>
+        DeleteItems(_done.ToList(), $"Cleared {_done.Count} done");
+
+    private void DeleteItems(IList<ItemVM> list, string message)
+    {
+        _lastDeleted = list.Select(v => (v.Id, _tree["items"]?[v.Id]?.DeepClone() ?? new JsonObject { ["text"] = v.Text, ["done"] = v.Done, ["by"] = v.By, ["at"] = v.At })).ToList();
+        _ = Write(async s => { foreach (var v in list) await s.DeleteAsync("items/" + v.Id); });
+        StatusText.Text = message;
+        UndoBtn.Visibility = Visibility.Visible;
+        _undoTimer.Stop(); _undoTimer.Start();
+    }
+
+    private void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        var back = _lastDeleted; _lastDeleted = new();
+        UndoBtn.Visibility = Visibility.Collapsed; _undoTimer.Stop(); SetStatus(null);
+        _ = Write(async s => { foreach (var (id, data) in back) await s.PutAsync("items/" + id, data); });
+    }
+
+    private static string Shorten(string s) => s.Length <= 32 ? s : s[..31] + "…";
+
+    private void Item_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2 && ((FrameworkElement)sender).DataContext is ItemVM vm) { vm.Editing = true; e.Handled = true; }
+    }
+
+    private void Edit_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is TextBox tb && tb.IsVisible && tb.DataContext is ItemVM vm)
+        {
+            tb.Text = vm.Text;
+            tb.Dispatcher.BeginInvoke(() => { tb.Focus(); tb.SelectAll(); }, DispatcherPriority.Input);
+        }
+    }
+
+    private void Edit_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox tb || tb.DataContext is not ItemVM vm) return;
+        if (e.Key == Key.Enter) { CommitEdit(tb, vm); e.Handled = true; }
+        else if (e.Key == Key.Escape) { vm.Editing = false; e.Handled = true; }
+    }
+
+    private void Edit_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is TextBox tb && tb.DataContext is ItemVM vm && vm.Editing) CommitEdit(tb, vm);
+    }
+
+    private void CommitEdit(TextBox tb, ItemVM vm)
+    {
+        var text = tb.Text.Trim();
+        vm.Editing = false;
+        if (text.Length == 0 || text == vm.Text) return;
+        vm.Text = text;
+        _ = Write(s => s.PatchAsync("items/" + vm.Id, new JsonObject { ["text"] = text }));
+    }
+
+    // ------------------------------------------------------------ notes
+
+    private void NotesBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_applyingRemote) return;
+        _notesDirty = true;
+        _notesTimer.Stop(); _notesTimer.Start();
+    }
+
+    private void NotesBox_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_notesDirty) { _notesTimer.Stop(); _ = SaveNotesAsync(); }
+    }
+
+    private async Task SaveNotesAsync()
+    {
+        if (_sync == null) return;
+        await _notesLock.WaitAsync();
+        try
+        {
+            var text = NotesBox.Text;
+            await Write(s => s.PutAsync("notes", new JsonObject { ["text"] = text, ["by"] = Me(), ["at"] = Now() }));
+            if (NotesBox.Text == text) _notesDirty = false;
+        }
+        finally { _notesLock.Release(); }
+    }
+
+    // ------------------------------------------------------------ header, tabs, settings
+
+    private void Header_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_mode == Mode.Edit && e.ButtonState == MouseButtonState.Pressed)
+        {
+            try { DragMove(); } catch { }
+            SaveWindowPlacement();
+        }
+    }
+
+    private void TabList_Click(object sender, RoutedEventArgs e) => ShowTab("list");
+    private void TabNotes_Click(object sender, RoutedEventArgs e) => ShowTab("notes");
+
+    private void ShowTab(string tab)
+    {
+        _tab = tab == "notes" ? "notes" : "list";
+        TabList.Tag = _tab == "list" ? "on" : null;
+        TabNotes.Tag = _tab == "notes" ? "on" : null;
+        ListView.Visibility = _tab == "list" ? Visibility.Visible : Visibility.Collapsed;
+        NotesBox.Visibility = _tab == "notes" ? Visibility.Visible : Visibility.Collapsed;
+        UpdateAddBar();
+        if (_settings.Tab != _tab) { _settings.Tab = _tab; _settings.Save(); }
+        if (_mode == Mode.Edit && IsLoaded) FocusInput();
+    }
+
+    private void Gear_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = SettingsPanel.Visibility != Visibility.Visible;
+        SettingsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open)
+        {
+            NameBox.Text = _settings.Name;
+            LinkBox.Text = _settings.ListUrl ?? "";
+            var (k, m) = CurrentHotkey();
+            HotkeyBtn.Content = HotkeyLabel(k, m);
+        }
+    }
+
+    private void NameBox_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        var name = NameBox.Text.Trim();
+        if (name.Length > 0 && name != _settings.Name) { _settings.Name = name; _settings.Save(); }
+    }
+
+    private void OpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        _settings.PinnedOpacity = Math.Round(e.NewValue, 2);
+        if (_mode == Mode.Pinned) ApplyPinnedBackground();
+        if (IsLoaded) _settings.Save();
+    }
+
+    private void CopyLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_settings.ListUrl)) return;
+        try { Clipboard.SetText(_settings.ListUrl); SetStatus("Link copied. Send it to your friend."); } catch { }
+    }
+
+    private void Pin_Click(object sender, RoutedEventArgs e) => EnterPinned(restoreFocus: true);
+    private void Hide_Click(object sender, RoutedEventArgs e) => HideOverlay();
+    private void Quit_Click(object sender, RoutedEventArgs e) => Quit();
+
+    // ------------------------------------------------------------ setup
+
+    private void ShowSetup()
+    {
+        SetupPanel.Visibility = Visibility.Visible;
+        SetupBack.Visibility = _sync != null ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPanel.Visibility = Visibility.Collapsed;
+        SetupError.Text = "";
+        UpdateAddBar();
+    }
+
+    private void SwitchList_Click(object sender, RoutedEventArgs e) { ShowSetup(); JoinBox.Focus(); }
+
+    private void SetupBack_Click(object sender, RoutedEventArgs e)
+    {
+        SetupPanel.Visibility = Visibility.Collapsed;
+        UpdateAddBar();
+    }
+
+    private void Join_Click(object sender, RoutedEventArgs e)
+    {
+        var url = SyncClient.Normalize(JoinBox.Text);
+        if (!SyncClient.LooksValid(url))
+        {
+            SetupError.Text = "That doesn't look like a list link. It should start with https:// and contain /lists/ followed by a long code.";
+            return;
+        }
+        JoinBox.Text = "";
+        Connect(url);
+        SetStatus("Joined. Connecting…");
+    }
+
+    private void Create_Click(object sender, RoutedEventArgs e)
+    {
+        var db = SyncClient.Normalize(DbBox.Text);
+        if (!Uri.TryCreate(db, UriKind.Absolute, out var u) || u.Scheme != "https"
+            || !(u.Host.EndsWith(".firebaseio.com") || u.Host.EndsWith(".firebasedatabase.app")))
+        {
+            SetupError.Text = "Paste the Realtime Database URL from your Firebase console. It ends in firebaseio.com or firebasedatabase.app.";
+            return;
+        }
+        const string alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
+        var code = new string(RandomNumberGenerator.GetItems<char>(alphabet, 24));
+        DbBox.Text = "";
+        Connect($"https://{u.Host}/lists/{code}");
+        SettingsPanel.Visibility = Visibility.Visible;
+        NameBox.Text = _settings.Name;
+        SetStatus("List created. Copy its link below and send it to your friend.");
+    }
+}
