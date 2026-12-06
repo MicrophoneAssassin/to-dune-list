@@ -5,6 +5,7 @@
 A checklist and notepad that floats over Dune: Awakening, so you can see what to do next without alt-tabbing. Use it on your own, or share it so you and your friends all see the same list.
 
 - **List:** add next steps, tick them off, double-click to edit, delete with undo.
+- **Subtasks:** break a step into smaller ones. Hover an item and click **+**; the parent shows progress like "1/3 done".
 - **Notes:** a notepad for coordinates, base codes, who's farming what.
 - **Solo or co-op:** the list lives in a Google Sheet or a free Firebase database that you own. Playing alone, just keep the link to yourself. Playing together, send it to your friends: changes reach everyone within a few seconds (Sheet) or under a second (Firebase).
 - **Overlay:** see-through, always on top, clicks pass straight through to the game.
