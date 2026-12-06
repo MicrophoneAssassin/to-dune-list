@@ -194,6 +194,7 @@ public partial class MainWindow : Window
         Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12,
         Key.F13, Key.F14, Key.F15, Key.F16, Key.F17, Key.F18, Key.F19, Key.F20, Key.F21, Key.F22, Key.F23, Key.F24,
         Key.Pause, Key.Scroll, Key.Insert, Key.Home, Key.End, Key.PageUp, Key.PageDown,
+        Key.Oem5, Key.OemBackslash, // backslash (US/UK) and the extra \ key on ISO keyboards
     };
 
     private static string HotkeyLabel(Key key, ModifierKeys mods)
@@ -203,13 +204,18 @@ public partial class MainWindow : Window
         if (mods.HasFlag(ModifierKeys.Shift)) parts.Add("Shift");
         if (mods.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");
         if (mods.HasFlag(ModifierKeys.Windows)) parts.Add("Win");
-        parts.Add(key switch { Key.Scroll => "Scroll Lock", Key.PageUp => "Page Up", Key.PageDown => "Page Down", _ => key.ToString() });
+        parts.Add(key switch
+        {
+            Key.Oem5 or Key.OemBackslash => "\\",
+            Key.Scroll => "Scroll Lock", Key.PageUp => "Page Up", Key.PageDown => "Page Down",
+            _ => key.ToString(),
+        });
         return string.Join("+", parts);
     }
 
     private (Key key, ModifierKeys mods) CurrentHotkey()
     {
-        var key = Enum.TryParse<Key>(_settings.HotkeyKey, out var k) ? k : Key.F8;
+        var key = Enum.TryParse<Key>(_settings.HotkeyKey, out var k) ? k : Key.Oem5;
         var mods = Enum.TryParse<ModifierKeys>(_settings.HotkeyModifiers, out var m) ? m : ModifierKeys.None;
         return (key, mods);
     }
@@ -264,13 +270,14 @@ public partial class MainWindow : Window
         if (mods == ModifierKeys.None && !BareKeysAllowed.Contains(key))
         {
             RegisterHotkey();
-            HotkeyHint.Text = $"{HotkeyLabel(key, mods)} alone would block typing it in game. Use an F-key, or add Ctrl, Shift or Alt.";
+            HotkeyHint.Text = $"{HotkeyLabel(key, mods)} alone would block typing it in game. Use \\, an F-key, or add Ctrl, Shift or Alt.";
             return;
         }
         if (TryRegister(key, mods))
         {
             _settings.HotkeyKey = key.ToString();
             _settings.HotkeyModifiers = mods.ToString();
+            _settings.HotkeyChosen = true;
             _settings.Save();
             _hotkeyOk = true;
             HotkeyBtn.Content = HotkeyLabel(key, mods);

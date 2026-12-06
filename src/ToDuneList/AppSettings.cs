@@ -9,8 +9,12 @@ public sealed class AppSettings
 {
     public string? ListUrl { get; set; }
     public string Name { get; set; } = Environment.UserName;
-    public string HotkeyKey { get; set; } = "F8";
+    public const string DefaultHotkeyKey = "Oem5"; // the backslash key on US/UK layouts
+
+    public string HotkeyKey { get; set; } = DefaultHotkeyKey;
     public string HotkeyModifiers { get; set; } = "None";
+    /// <summary>True once the person picked a hotkey themselves; until then they follow the app's default.</summary>
+    public bool HotkeyChosen { get; set; }
     public double PinnedOpacity { get; set; } = 0.6;
     public string Tab { get; set; } = "list";
     public double? Left { get; set; }
@@ -27,7 +31,11 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+            {
+                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+                if (!s.HotkeyChosen) { s.HotkeyKey = DefaultHotkeyKey; s.HotkeyModifiers = "None"; } // e.g. 0.0.1 saved F8
+                return s;
+            }
         }
         catch { /* corrupt file: start fresh */ }
         return new AppSettings();

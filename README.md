@@ -6,7 +6,7 @@ A shared checklist and notepad that floats over Dune: Awakening, so you and your
 - **Notes:** one shared notepad for coordinates, base codes, who's farming what.
 - **Live sync:** changes appear for everyone on the list within a second.
 - **Overlay:** see-through, always on top, clicks pass straight through to the game.
-- **One hotkey** (F8 by default, change it in Settings): press to edit, press again to pin it back over the game.
+- **One hotkey** (`\` by default, change it in Settings): press to edit, press again to pin it back over the game. While the app runs, that key is reserved for it, so `\` can't be typed elsewhere; pick another key in Settings if you need it.
 
 It never touches the game: no injection, no memory reading, no packet capture. It's an ordinary window drawn on top, like Discord's or OBS's.
 
@@ -24,8 +24,8 @@ Run the game in **borderless windowed** mode; true fullscreen hides every overla
 
 | Do this | How |
 |---|---|
-| Edit the list | Press **F8** (or click the tray icon) |
-| Pin it over the game | Press **F8** again, press **Esc**, or just click the game |
+| Edit the list | Press **\\** (or click the tray icon) |
+| Pin it over the game | Press **\\** again, press **Esc**, or just click the game |
 | Hide it | The **–** button, or left-click the tray icon |
 | Move it | Drag the title while editing |
 | Resize it | Drag the bottom-right corner while editing |
