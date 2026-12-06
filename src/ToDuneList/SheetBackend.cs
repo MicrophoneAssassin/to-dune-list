@@ -127,6 +127,13 @@ public sealed class SheetBackend : IListBackend
 
     // ---- writes: shown locally at once, then sent; the script's answer replaces the local guess ----
 
+    public async Task<JsonNode?> GetAsync(string path)
+    {
+        JsonNode? node = await FetchAsync(HttpMethod.Get, null);
+        foreach (var part in path.Split('/', StringSplitOptions.RemoveEmptyEntries)) node = node?[part];
+        return node?.DeepClone();
+    }
+
     public Task PutAsync(string path, JsonNode value) => SendAsync("put", path, value);
     public Task PatchAsync(string path, JsonNode value) => SendAsync("patch", path, value);
     public Task DeleteAsync(string path) => SendAsync("delete", path, null);

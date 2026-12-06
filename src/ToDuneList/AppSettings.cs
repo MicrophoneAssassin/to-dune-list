@@ -16,13 +16,20 @@ public sealed class AppSettings
     /// <summary>True once the person picked a hotkey themselves; until then they follow the app's default.</summary>
     public bool HotkeyChosen { get; set; }
     public double PinnedOpacity { get; set; } = 0.6;
+    /// <summary>Size of everything in the window: 1 = 100%.</summary>
+    public double UiScale { get; set; } = 1.0;
     public string Tab { get; set; } = "list";
     public double? Left { get; set; }
     public double? Top { get; set; }
     public double Width { get; set; } = 340;
     public double Height { get; set; } = 480;
 
-    private static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ToDuneList");
+#if DEBUG
+    private const string FolderName = "ToDuneList-Dev"; // never touch an installed copy's settings
+#else
+    private const string FolderName = "ToDuneList";
+#endif
+    private static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), FolderName);
     private static string FilePath => Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 

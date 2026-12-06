@@ -30,7 +30,7 @@ Run the game in **borderless windowed** mode; true fullscreen hides every overla
 | Move it | Drag the title while editing |
 | Resize it | Drag the bottom-right corner while editing |
 | Edit an item | Double-click it |
-| Change hotkey, name, opacity | The ⚙ button |
+| Change hotkey, name, size, opacity | The ⚙ button |
 | Fetch the list again right now | **Resync**, bottom right while editing |
 
 ## Setting up a list (only the person who starts it)

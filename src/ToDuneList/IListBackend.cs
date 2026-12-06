@@ -22,6 +22,8 @@ public interface IListBackend : IDisposable
     void Start();
     /// <summary>Drop what's cached and fetch the whole list again now.</summary>
     void Resync();
+    /// <summary>Reads one value straight from the server (null if it isn't there).</summary>
+    Task<JsonNode?> GetAsync(string path);
     Task PutAsync(string path, JsonNode value);
     Task PatchAsync(string path, JsonNode value);
     Task DeleteAsync(string path);

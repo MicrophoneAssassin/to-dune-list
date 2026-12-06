@@ -38,6 +38,8 @@ public partial class MainWindow : Window
     private IntPtr _hwnd;
     private IntPtr _prevForeground;
     private Mode _mode = Mode.Edit;
+    /// <summary>The notes as the server last had them: what both people's edits are measured against.</summary>
+    private string _notesBase = "";
     private bool _quitting, _notesDirty, _applyingRemote, _capturingHotkey, _hotkeyOk;
     private string _tab = "list";
     private List<(string Id, JsonNode Data)> _lastDeleted = new();
@@ -86,6 +88,8 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         OpacitySlider.Value = _settings.PinnedOpacity;
+        ApplyScale(Math.Clamp(_settings.UiScale, 0.75, 2), resizeWindow: false); // saved size already includes it
+        ScaleSlider.Value = _settings.UiScale;
         ShowTab(_settings.Tab);
         if (!string.IsNullOrWhiteSpace(_settings.ListUrl) && ListBackends.LooksValid(_settings.ListUrl))
         {
@@ -146,6 +150,8 @@ public partial class MainWindow : Window
     {
         if (_sync == null) return; // nothing to pin until a list is connected
         foreach (var vm in _items.Values) vm.Editing = false;
+        // Close subtask boxes after focus has left them, so a half-typed subtask is saved first (SubBox_LostFocus).
+        Dispatcher.BeginInvoke(() => { foreach (var vm in _items.Values) vm.AddingSub = false; }, DispatcherPriority.Background);
         if (_notesDirty) { _notesTimer.Stop(); _ = SaveNotesAsync(); }
         _mode = Mode.Pinned;
         SettingsPanel.Visibility = Visibility.Collapsed;
@@ -332,7 +338,13 @@ public partial class MainWindow : Window
     {
         _quitting = true;
         SaveWindowPlacement();
-        if (_notesDirty) { try { SaveNotesAsync().Wait(3000); } catch { } }
+        if (_notesDirty && _sync != null)
+        {
+            // Off the UI thread: waiting here on a save that needs the UI thread would just time out.
+            var sync = _sync;
+            var notes = new JsonObject { ["text"] = NotesBox.Text, ["by"] = Me(), ["at"] = Now() };
+            try { Task.Run(() => sync.PutAsync("notes", notes)).Wait(5000); } catch { }
+        }
         if (_pendingUpdate != null && _updates != null)
         {
             try { _updates.WaitExitThenApplyUpdates(_pendingUpdate.TargetFullRelease, silent: true, restart: false); } catch { }
@@ -377,7 +389,7 @@ public partial class MainWindow : Window
     {
         _sync?.Dispose();
         _items.Clear(); _open.Clear(); _done.Clear(); _tree = new JsonObject();
-        _applyingRemote = true; NotesBox.Text = ""; _applyingRemote = false; _notesDirty = false;
+        _applyingRemote = true; NotesBox.Text = ""; _applyingRemote = false; _notesDirty = false; _notesBase = "";
         _settings.ListUrl = ListBackends.Normalize(url);
         _settings.Save();
         LinkBox.Text = _settings.ListUrl;
@@ -434,15 +446,32 @@ public partial class MainWindow : Window
         }
         foreach (var gone in _items.Keys.Where(k => !seen.Contains(k)).ToList()) _items.Remove(gone);
 
-        Reconcile(_open, _items.Values.Where(v => !v.Done).OrderBy(v => v.At).ThenBy(v => v.Id).ToList());
-        Reconcile(_done, _items.Values.Where(v => v.Done).OrderBy(v => v.At).ThenBy(v => v.Id).ToList());
+        // Subtasks sit right under their parent and move with it; one whose parent is gone shows as a normal item.
+        var kidsOf = _items.Values.Where(v => v.ParentId is string p && _items.ContainsKey(p))
+            .GroupBy(v => v.ParentId!)
+            .ToDictionary(g => g.Key, g => g.OrderBy(v => v.At).ThenBy(v => v.Id).ToList());
+        List<ItemVM> Section(bool done)
+        {
+            var rows = new List<ItemVM>();
+            foreach (var top in _items.Values.Where(v => v.Done == done && !(v.ParentId is string p && _items.ContainsKey(p)))
+                                              .OrderBy(v => v.At).ThenBy(v => v.Id))
+            {
+                top.IsSub = false;
+                rows.Add(top);
+                if (kidsOf.TryGetValue(top.Id, out var kids))
+                {
+                    foreach (var k in kids) { k.IsSub = true; rows.Add(k); }
+                    top.Progress = $"{kids.Count(k => k.Done)}/{kids.Count} done";
+                }
+                else top.Progress = "";
+            }
+            return rows;
+        }
+        Reconcile(_open, Section(done: false));
+        Reconcile(_done, Section(done: true));
         RefreshEmpty();
 
-        var notes = Str(tree["notes"]?["text"]);
-        if (!_notesDirty && !NotesBox.IsKeyboardFocusWithin && NotesBox.Text != notes)
-        {
-            _applyingRemote = true; NotesBox.Text = notes; _applyingRemote = false;
-        }
+        ReceiveNotes(Str(tree["notes"]?["text"]));
     }
 
     private static string Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
@@ -463,8 +492,9 @@ public partial class MainWindow : Window
     private void RefreshEmpty()
     {
         EmptyText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        DoneHeader.Visibility = _done.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        DoneTitle.Text = $"Done ({_done.Count})";
+        int doneCount = _done.Count(v => !v.IsSub);
+        DoneHeader.Visibility = doneCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DoneTitle.Text = $"Done ({doneCount})";
     }
 
     private async Task Write(Func<IListBackend, Task> op)
@@ -507,11 +537,70 @@ public partial class MainWindow : Window
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
         if (((FrameworkElement)sender).DataContext is not ItemVM vm) return;
-        DeleteItems(new[] { vm }, $"Deleted “{Shorten(vm.Text)}”");
+        var withKids = WithSubtasks(new[] { vm });
+        DeleteItems(withKids, withKids.Count > 1 ? $"Deleted “{Shorten(vm.Text)}” and {withKids.Count - 1} subtask{(withKids.Count == 2 ? "" : "s")}" : $"Deleted “{Shorten(vm.Text)}”");
     }
 
-    private void ClearDone_Click(object sender, RoutedEventArgs e) =>
-        DeleteItems(_done.ToList(), $"Cleared {_done.Count} done");
+    private void ClearDone_Click(object sender, RoutedEventArgs e)
+    {
+        // Everything in the Done section, subtasks included.
+        int count = _done.Count(v => !v.IsSub);
+        DeleteItems(WithSubtasks(_done.ToList()), $"Cleared {count} done");
+    }
+
+    /// <summary>The items plus all their subtasks, each once.</summary>
+    private List<ItemVM> WithSubtasks(IEnumerable<ItemVM> items)
+    {
+        var list = new List<ItemVM>();
+        var seen = new HashSet<string>();
+        foreach (var v in items)
+        {
+            if (seen.Add(v.Id)) list.Add(v);
+            foreach (var k in _items.Values.Where(k => k.ParentId == v.Id).OrderBy(k => k.At))
+                if (seen.Add(k.Id)) list.Add(k);
+        }
+        return list;
+    }
+
+    // ---- subtasks
+
+    private void AddSub_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not ItemVM vm) return;
+        foreach (var other in _items.Values) other.AddingSub = false;
+        vm.AddingSub = true;
+    }
+
+    private void SubBox_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is TextBox tb && tb.IsVisible)
+        {
+            tb.Text = "";
+            tb.Dispatcher.BeginInvoke(() => tb.Focus(), DispatcherPriority.Input);
+        }
+    }
+
+    private void SubBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox tb || tb.DataContext is not ItemVM parent) return;
+        if (e.Key == Key.Enter) { AddSubtask(parent, tb.Text); tb.Text = ""; e.Handled = true; }
+        else if (e.Key == Key.Escape) { parent.AddingSub = false; e.Handled = true; FocusInput(); }
+    }
+
+    private void SubBox_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is not TextBox tb || tb.DataContext is not ItemVM parent || !parent.AddingSub) return;
+        AddSubtask(parent, tb.Text);
+        parent.AddingSub = false;
+    }
+
+    private void AddSubtask(ItemVM parent, string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return;
+        var item = new JsonObject { ["text"] = text, ["done"] = false, ["by"] = Me(), ["at"] = Now() };
+        _ = Write(s => s.PutAsync("items/" + parent.Id + ItemVM.SubSeparator + SyncClient.NewId(), item));
+    }
 
     private void DeleteItems(IList<ItemVM> list, string message)
     {
@@ -580,17 +669,67 @@ public partial class MainWindow : Window
         if (_notesDirty) { _notesTimer.Stop(); _ = SaveNotesAsync(); }
     }
 
+    /// <summary>Notes arrived from the server: fold them into what's in the box, keeping anything typed here.</summary>
+    private void ReceiveNotes(string remote)
+    {
+        if (remote == _notesBase) return;
+        var local = NotesBox.Text;
+        int caret = NotesBox.CaretIndex;
+        var merged = NotesMerge.Merge(_notesBase, local, remote, ref caret);
+        _notesBase = remote;
+        if (merged != local)
+        {
+            double scroll = NotesBox.VerticalOffset;
+            _applyingRemote = true;
+            NotesBox.Text = merged;
+            NotesBox.CaretIndex = Math.Clamp(caret, 0, merged.Length);
+            _applyingRemote = false;
+            NotesBox.ScrollToVerticalOffset(scroll);
+        }
+        _notesDirty = merged != remote;
+        if (_notesDirty) { _notesTimer.Stop(); _notesTimer.Start(); }
+    }
+
     private async Task SaveNotesAsync()
     {
-        if (_sync == null) return;
+        var sync = _sync;
+        if (sync == null) return;
         await _notesLock.WaitAsync();
+        bool failed = false;
         try
         {
+            // Pick up whatever the others saved since we last heard, so this save doesn't wipe it.
+            try
+            {
+                var server = await sync.GetAsync("notes");
+                if (sync != _sync) return;
+                ReceiveNotes(Str(server?["text"]));
+            }
+            catch { /* can't check: save anyway, the merge on their side still keeps their text */ }
+            if (!_notesDirty || sync != _sync) return;
+
             var text = NotesBox.Text;
-            await Write(s => s.PutAsync("notes", new JsonObject { ["text"] = text, ["by"] = Me(), ["at"] = Now() }));
-            if (NotesBox.Text == text) _notesDirty = false;
+            var before = _notesBase;
+            _notesBase = text; // so the echo of our own save isn't treated as someone else's edit
+            try
+            {
+                await sync.PutAsync("notes", new JsonObject { ["text"] = text, ["by"] = Me(), ["at"] = Now() });
+                if (NotesBox.Text == text) _notesDirty = false;
+            }
+            catch (Exception ex)
+            {
+                if (_notesBase == text) _notesBase = before;
+                failed = true;
+                SetStatus(ex is UnauthorizedAccessException ? ex.Message : "Couldn't save notes. Retrying…");
+            }
         }
         finally { _notesLock.Release(); }
+
+        if (failed)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            if (_notesDirty && sync == _sync) { _notesTimer.Stop(); _ = SaveNotesAsync(); }
+        }
     }
 
     // ------------------------------------------------------------ header, tabs, settings
@@ -636,6 +775,36 @@ public partial class MainWindow : Window
     {
         var name = NameBox.Text.Trim();
         if (name.Length > 0 && name != _settings.Name) { _settings.Name = name; _settings.Save(); }
+    }
+
+    private const double BaseMinWidth = 260, BaseMinHeight = 220;
+
+    private void ScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded) return;
+        ApplyScale(Math.Round(e.NewValue, 2), resizeWindow: true);
+        _settings.Save();
+    }
+
+    /// <summary>Scales everything inside the window; optionally grows or shrinks the window to match.</summary>
+    private void ApplyScale(double scale, bool resizeWindow)
+    {
+        double old = UiScaleTransform.ScaleX;
+        UiScaleTransform.ScaleX = UiScaleTransform.ScaleY = scale;
+        _settings.UiScale = scale;
+        ScaleText.Text = $"{Math.Round(scale * 100)}%";
+        MinWidth = BaseMinWidth * scale;
+        MinHeight = BaseMinHeight * scale;
+        if (resizeWindow && old > 0 && Math.Abs(old - scale) > 0.001)
+        {
+            var area = SystemParameters.WorkArea;
+            Width = Math.Min(Math.Max(ActualWidth / old * scale, MinWidth), area.Width);
+            Height = Math.Min(Math.Max(ActualHeight / old * scale, MinHeight), area.Height);
+            // Keep it on screen when it grows.
+            if (Left + Width > area.Right) Left = Math.Max(area.Left, area.Right - Width);
+            if (Top + Height > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);
+            SaveWindowPlacement();
+        }
     }
 
     private void OpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

@@ -183,6 +183,16 @@ public sealed class SyncClient : IListBackend
         return DateTime.UtcNow.Ticks.ToString("x") + Convert.ToHexString(Guid.NewGuid().ToByteArray(), 0, 4).ToLowerInvariant();
     }
 
+    public async Task<JsonNode?> GetAsync(string path)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var res = await Http.GetAsync($"{_base}/{path}.json", cts.Token);
+        if (res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw new UnauthorizedAccessException("The database refused this list link. Check the link and the database rules.");
+        res.EnsureSuccessStatusCode();
+        return JsonNode.Parse(await res.Content.ReadAsStringAsync(cts.Token));
+    }
+
     public Task PutAsync(string path, JsonNode value) => SendAsync(HttpMethod.Put, path, value);
     public Task PatchAsync(string path, JsonNode value) => SendAsync(HttpMethod.Patch, path, value);
     public Task DeleteAsync(string path) => SendAsync(HttpMethod.Delete, path, null);

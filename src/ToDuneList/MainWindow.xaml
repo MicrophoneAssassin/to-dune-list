@@ -18,22 +18,58 @@
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
           <CheckBox Style="{StaticResource Check}" IsChecked="{Binding Done, Mode=OneWay}" Click="Check_Click" VerticalAlignment="Top" Margin="0,2,10,0"/>
           <StackPanel x:Name="view" Grid.Column="1" MouseLeftButtonDown="Item_MouseDown" Background="Transparent">
             <TextBlock x:Name="txt" Text="{Binding Text}" TextWrapping="Wrap" FontSize="14.5"/>
-            <TextBlock Text="{Binding ByLine}" FontSize="11.5" Foreground="{StaticResource Soft}" Margin="0,1,0,0"/>
+            <TextBlock x:Name="byline" Text="{Binding ByLine}" FontSize="11.5" Foreground="{StaticResource Soft}" Margin="0,1,0,0"/>
           </StackPanel>
           <TextBox x:Name="edit" Grid.Column="1" Visibility="Collapsed" Padding="6,3" MaxLength="200"
                    KeyDown="Edit_KeyDown" LostKeyboardFocus="Edit_LostFocus" IsVisibleChanged="Edit_IsVisibleChanged"/>
-          <Button x:Name="del" Grid.Column="2" Style="{StaticResource IconBtn}" Content="&#xE711;" Width="26" Height="26" FontSize="11"
-                  ToolTip="Delete" Click="Delete_Click" Visibility="Hidden" VerticalAlignment="Top" Margin="4,-3,0,0"/>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="4,-3,0,0">
+            <Button x:Name="addSub" Style="{StaticResource IconBtn}" Content="&#xE710;" Width="26" Height="26" FontSize="11"
+                    ToolTip="Add a subtask" Click="AddSub_Click" Visibility="Hidden"/>
+            <Button x:Name="del" Style="{StaticResource IconBtn}" Content="&#xE711;" Width="26" Height="26" FontSize="11"
+                    ToolTip="Delete" Click="Delete_Click" Visibility="Hidden"/>
+          </StackPanel>
+          <Grid x:Name="subWrap" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,6,0,0">
+            <TextBox x:Name="subBox" Padding="6,3" MaxLength="200"
+                     KeyDown="SubBox_KeyDown" LostKeyboardFocus="SubBox_LostFocus" IsVisibleChanged="SubBox_IsVisibleChanged"/>
+            <TextBlock Text="Subtask… (Enter adds, Esc closes)" Foreground="{StaticResource Done}" IsHitTestVisible="False" Margin="10,0,0,0"
+                       VerticalAlignment="Center" FontSize="13">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Text.Length, ElementName=subBox}" Value="0">
+                      <Setter Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
         </Grid>
       </Border>
       <DataTemplate.Triggers>
         <Trigger SourceName="row" Property="IsMouseOver" Value="True">
           <Setter TargetName="row" Property="Background" Value="{StaticResource Hover}"/>
           <Setter TargetName="del" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="addSub" Property="Visibility" Value="Visible"/>
         </Trigger>
+        <DataTrigger Binding="{Binding IsSub}" Value="True">
+          <Setter TargetName="row" Property="Margin" Value="28,0,0,1"/>
+          <Setter TargetName="row" Property="Padding" Value="8,3"/>
+          <Setter TargetName="byline" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="txt" Property="FontSize" Value="13.5"/>
+          <Setter TargetName="addSub" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding AddingSub}" Value="True">
+          <Setter TargetName="subWrap" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
         <DataTrigger Binding="{Binding Done}" Value="True">
           <Setter TargetName="txt" Property="Foreground" Value="{StaticResource Done}"/>
           <Setter TargetName="txt" Property="TextDecorations" Value="Strikethrough"/>
@@ -47,6 +83,9 @@
   </Window.Resources>
 
   <Border x:Name="Slate" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="14">
+    <Border.LayoutTransform>
+      <ScaleTransform x:Name="UiScaleTransform" ScaleX="1" ScaleY="1"/>
+    </Border.LayoutTransform>
     <Grid>
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
@@ -88,6 +127,13 @@
             <Button x:Name="HotkeyBtn" Style="{StaticResource GhostBtn}" MinWidth="120" HorizontalAlignment="Left" Click="HotkeyBtn_Click" PreviewKeyDown="HotkeyBtn_PreviewKeyDown" LostKeyboardFocus="HotkeyBtn_LostFocus"/>
             <TextBlock x:Name="HotkeyHint" Text="Click, then press a key" Foreground="{StaticResource Soft}" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
           </DockPanel>
+
+          <DockPanel>
+            <TextBlock x:Name="ScaleText" DockPanel.Dock="Right" Foreground="{StaticResource Soft}" FontSize="12"/>
+            <TextBlock Text="Size" Foreground="{StaticResource Soft}" FontSize="12"/>
+          </DockPanel>
+          <Slider x:Name="ScaleSlider" Minimum="0.75" Maximum="2" SmallChange="0.05" LargeChange="0.25" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                  Margin="0,3,0,10" ValueChanged="ScaleSlider_ValueChanged"/>
 
           <TextBlock Text="Background when pinned (left = see-through)" Foreground="{StaticResource Soft}" FontSize="12"/>
           <Slider x:Name="OpacitySlider" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.1" Margin="0,3,0,10" ValueChanged="OpacitySlider_ValueChanged"/>
