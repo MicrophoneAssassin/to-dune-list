@@ -130,13 +130,21 @@
             <Button x:Name="SetupBack" Style="{StaticResource LinkBtn}" Content="← Back to my list" HorizontalAlignment="Left" Margin="-4,0,0,8" Visibility="Collapsed" Click="SetupBack_Click"/>
             <TextBlock Text="Connect a list" FontFamily="{StaticResource Title}" FontWeight="SemiBold" FontSize="17" Margin="0,0,0,8"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="13" Margin="0,0,0,12"
-                       Text="Got a list link from your friend? Paste it here. It starts with https:// and contains /lists/."/>
+                       Text="Got a list link from your friend? Paste it here. It's a Firebase link containing /lists/, or a Google Sheet link from script.google.com ending in /exec."/>
             <TextBox x:Name="JoinBox" FontSize="12"/>
             <Button Style="{StaticResource PrimaryBtn}" Content="Join list" HorizontalAlignment="Left" Margin="0,8,0,18" Click="Join_Click"/>
 
-            <TextBlock Text="Starting a new list?" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="Start a list in a Google Sheet" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="13" Margin="0,0,0,8">
+              <Run Text="1. Make a new Google Sheet, open Extensions → Apps Script and paste the setup script."/>
+              <LineBreak/><Run Text="2. Deploy → New deployment → Web app. Execute as Me, access Anyone."/>
+              <LineBreak/><Run Text="3. Paste the Web app URL in the box above and click Join list. That URL is your list link."/>
+            </TextBlock>
+            <Button Style="{StaticResource GhostBtn}" Content="Copy setup script" HorizontalAlignment="Left" Margin="0,0,0,18" Click="CopyScript_Click"/>
+
+            <TextBlock Text="Or start a list in Firebase" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="13" Margin="0,0,0,8"
-                       Text="Paste your Firebase Realtime Database URL (see the README). The app makes a private list and gives you a link to share."/>
+                       Text="Instant sync. Paste your Firebase Realtime Database URL (see the README). The app makes a private list and gives you a link to share."/>
             <TextBox x:Name="DbBox" FontSize="12"/>
             <Button Style="{StaticResource GhostBtn}" Content="Create new list" HorizontalAlignment="Left" Margin="0,8,0,0" Click="Create_Click"/>
             <TextBlock x:Name="SetupError" Foreground="{StaticResource Danger}" TextWrapping="Wrap" FontSize="13" Margin="0,10,0,0"/>
@@ -146,6 +154,7 @@
 
       <!-- Status / undo -->
       <DockPanel Grid.Row="3" Margin="12,0,12,4" MinHeight="18">
+        <Button x:Name="ResyncBtn" DockPanel.Dock="Right" Style="{StaticResource LinkBtn}" Content="Resync" Margin="10,0,0,0" ToolTip="Fetch the whole list again now" Visibility="Collapsed" Click="Resync_Click"/>
         <Button x:Name="UndoBtn" DockPanel.Dock="Right" Style="{StaticResource LinkBtn}" Content="Undo" Visibility="Collapsed" Click="Undo_Click"/>
         <TextBlock x:Name="StatusText" Foreground="{StaticResource Soft}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
       </DockPanel>

@@ -1,0 +1,42 @@
+using System;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+
+namespace ToDuneList;
+
+public enum SyncState { Connecting, Live, Offline, Denied }
+
+/// <summary>
+/// Where a shared list lives. The list is a small JSON tree:
+/// { "items": { id: { text, done, by, at, doneBy?, doneAt? } }, "notes": { text, by, at } }
+/// </summary>
+public interface IListBackend : IDisposable
+{
+    /// <summary>Raised (on a worker thread) with a private copy of the whole list after every change.</summary>
+    event Action<JsonObject>? Changed;
+    event Action<SyncState, string?>? StateChanged;
+
+    /// <summary>Short words for the status line once synced, e.g. "Synced".</summary>
+    string LiveLabel { get; }
+
+    void Start();
+    /// <summary>Drop what's cached and fetch the whole list again now.</summary>
+    void Resync();
+    Task PutAsync(string path, JsonNode value);
+    Task PatchAsync(string path, JsonNode value);
+    Task DeleteAsync(string path);
+}
+
+public static class ListBackends
+{
+    public static string Normalize(string url)
+    {
+        url = url.Trim();
+        return SheetBackend.IsSheetUrl(url) ? SheetBackend.Normalize(url) : SyncClient.Normalize(url);
+    }
+
+    public static bool LooksValid(string url) => SheetBackend.LooksValid(url) || SyncClient.LooksValid(url);
+
+    public static IListBackend Create(string url) =>
+        SheetBackend.IsSheetUrl(url) ? new SheetBackend(url) : new SyncClient(url);
+}

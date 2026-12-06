@@ -10,7 +10,7 @@
     <AssemblyName>ToDuneList</AssemblyName>
     <RootNamespace>ToDuneList</RootNamespace>
     <Product>To-Dune List</Product>
-    <Version>0.0.2</Version>
+    <Version>0.0.3</Version>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <StartupObject>ToDuneList.Program</StartupObject>
@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <EmbeddedResource Include="..\..\google-sheet\Code.gs" LogicalName="Code.gs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -33,7 +33,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly SemaphoreSlim _notesLock = new(1, 1);
 
-    private SyncClient? _sync;
+    private IListBackend? _sync;
     private JsonObject _tree = new();
     private IntPtr _hwnd;
     private IntPtr _prevForeground;
@@ -87,7 +87,7 @@ public partial class MainWindow : Window
     {
         OpacitySlider.Value = _settings.PinnedOpacity;
         ShowTab(_settings.Tab);
-        if (!string.IsNullOrWhiteSpace(_settings.ListUrl) && SyncClient.LooksValid(_settings.ListUrl))
+        if (!string.IsNullOrWhiteSpace(_settings.ListUrl) && ListBackends.LooksValid(_settings.ListUrl))
         {
             Connect(_settings.ListUrl!);
             EnterPinned(restoreFocus: false);
@@ -150,7 +150,7 @@ public partial class MainWindow : Window
         _mode = Mode.Pinned;
         SettingsPanel.Visibility = Visibility.Collapsed;
         HeaderButtons.Visibility = Visibility.Collapsed;
-        AddBar.Visibility = Visibility.Collapsed;
+        UpdateAddBar();
         Header.BorderBrush = Brushes.Transparent;
         Slate.BorderBrush = Brushes.Transparent;
         ClearDoneBtn.Visibility = Visibility.Collapsed;
@@ -177,9 +177,12 @@ public partial class MainWindow : Window
         Hide();
     }
 
-    private void UpdateAddBar() =>
-        AddBar.Visibility = _mode == Mode.Edit && _tab == "list" && _sync != null && SetupPanel.Visibility != Visibility.Visible
-            ? Visibility.Visible : Visibility.Collapsed;
+    private void UpdateAddBar()
+    {
+        bool editingList = _mode == Mode.Edit && _sync != null && SetupPanel.Visibility != Visibility.Visible;
+        AddBar.Visibility = editingList && _tab == "list" ? Visibility.Visible : Visibility.Collapsed;
+        ResyncBtn.Visibility = editingList ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void SaveWindowPlacement()
     {
@@ -375,10 +378,10 @@ public partial class MainWindow : Window
         _sync?.Dispose();
         _items.Clear(); _open.Clear(); _done.Clear(); _tree = new JsonObject();
         _applyingRemote = true; NotesBox.Text = ""; _applyingRemote = false; _notesDirty = false;
-        _settings.ListUrl = SyncClient.Normalize(url);
+        _settings.ListUrl = ListBackends.Normalize(url);
         _settings.Save();
         LinkBox.Text = _settings.ListUrl;
-        _sync = new SyncClient(_settings.ListUrl);
+        _sync = ListBackends.Create(_settings.ListUrl);
         _sync.Changed += tree => Dispatcher.BeginInvoke(() => ApplySnapshot(tree));
         _sync.StateChanged += (state, msg) => Dispatcher.BeginInvoke(() => OnSyncState(state, msg));
         _sync.Start();
@@ -392,7 +395,7 @@ public partial class MainWindow : Window
         _statusBase = state switch
         {
             SyncState.Connecting => "Connecting…",
-            SyncState.Live => _hotkeyOk ? $"Synced · {HotkeyBtn.Content} to edit" : "Synced",
+            SyncState.Live => _hotkeyOk ? $"{_sync?.LiveLabel ?? "Synced"} · {HotkeyBtn.Content} to edit" : _sync?.LiveLabel ?? "Synced",
             SyncState.Offline => "Offline. Retrying…",
             SyncState.Denied => message ?? "The database refused this list.",
             _ => "",
@@ -401,6 +404,15 @@ public partial class MainWindow : Window
     }
 
     private void SetStatus(string? text) => StatusText.Text = text ?? _statusBase;
+
+    private void Resync_Click(object sender, RoutedEventArgs e)
+    {
+        if (_sync == null) return;
+        // Typed-but-unsaved notes go first, so the fresh copy doesn't overwrite them.
+        if (_notesDirty) { _notesTimer.Stop(); _ = SaveNotesAsync(); }
+        _sync.Resync();
+        SetStatus("Resyncing…");
+    }
 
     private void ApplySnapshot(JsonObject tree)
     {
@@ -455,7 +467,7 @@ public partial class MainWindow : Window
         DoneTitle.Text = $"Done ({_done.Count})";
     }
 
-    private async Task Write(Func<SyncClient, Task> op)
+    private async Task Write(Func<IListBackend, Task> op)
     {
         if (_sync == null) return;
         try { await op(_sync); }
@@ -664,15 +676,32 @@ public partial class MainWindow : Window
 
     private void Join_Click(object sender, RoutedEventArgs e)
     {
-        var url = SyncClient.Normalize(JoinBox.Text);
-        if (!SyncClient.LooksValid(url))
+        var url = ListBackends.Normalize(JoinBox.Text);
+        if (!ListBackends.LooksValid(url))
         {
-            SetupError.Text = "That doesn't look like a list link. It should start with https:// and contain /lists/ followed by a long code.";
+            SetupError.Text =
+                url.Contains("docs.google.com") ? "That's the Sheet itself. Paste the Web app URL from Apps Script's Deploy step instead (script.google.com/…/exec)."
+                : url.Contains("script.google.com") && url.EndsWith("/dev") ? "That's the test link (/dev). Use Deploy → New deployment, then copy the Web app URL ending in /exec."
+                : url.Contains("script.google.com") ? "That Apps Script link isn't a web app link. Copy the Web app URL from the Deploy step; it ends in /exec."
+                : "That doesn't look like a list link. Use a Firebase link containing /lists/, or a Google Sheet web app link ending in /exec.";
             return;
         }
         JoinBox.Text = "";
         Connect(url);
         SetStatus("Joined. Connecting…");
+    }
+
+    private void CopyScript_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var s = typeof(MainWindow).Assembly.GetManifestResourceStream("Code.gs")!;
+            using var r = new System.IO.StreamReader(s);
+            Clipboard.SetText(r.ReadToEnd());
+            SetupError.Text = "";
+            SetStatus("Setup script copied. Paste it into Apps Script, replacing what's there.");
+        }
+        catch { SetupError.Text = "Couldn't copy the script. It's also in the repo as google-sheet/Code.gs."; }
     }
 
     private void Create_Click(object sender, RoutedEventArgs e)

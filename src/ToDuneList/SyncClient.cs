@@ -10,18 +10,19 @@ using System.Threading.Tasks;
 
 namespace ToDuneList;
 
-public enum SyncState { Connecting, Live, Offline, Denied }
-
 /// <summary>
 /// Talks to one list in a Firebase Realtime Database over its REST API:
 /// a long-lived event stream for live changes, plain HTTP calls for writes.
 /// The list is everything under ListUrl, e.g. https://x-default-rtdb.firebaseio.com/lists/abc123...
 /// </summary>
-public sealed class SyncClient : IDisposable
+public sealed class SyncClient : IListBackend
 {
+    public string LiveLabel => "Synced";
+
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private readonly string _base;
     private readonly CancellationTokenSource _stop = new();
+    private volatile CancellationTokenSource _kick = new();
     private JsonObject _tree = new();
 
     /// <summary>Raised (on a worker thread) with a private copy of the whole list after every change.</summary>
@@ -54,16 +55,27 @@ public sealed class SyncClient : IDisposable
 
     public void Start() => _ = Task.Run(RunAsync);
 
+    /// <summary>Close the stream and open a new one; Firebase starts every stream with the whole list.</summary>
+    public void Resync()
+    {
+        _kick.Cancel();
+    }
+
     private async Task RunAsync()
     {
         var delay = TimeSpan.FromSeconds(1);
         while (!_stop.IsCancellationRequested)
         {
+            using var cycle = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, _kick.Token);
             StateChanged?.Invoke(SyncState.Connecting, null);
             try
             {
-                await StreamOnceAsync();
+                await StreamOnceAsync(cycle.Token);
                 delay = TimeSpan.FromSeconds(1);
+            }
+            catch (Exception) when (_kick.IsCancellationRequested && !_stop.IsCancellationRequested)
+            {
+                // Resync asked for: reconnect at once.
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -74,16 +86,22 @@ public sealed class SyncClient : IDisposable
             {
                 StateChanged?.Invoke(SyncState.Offline, null);
             }
-            try { await Task.Delay(delay, _stop.Token); } catch (OperationCanceledException) { return; }
+            if (!_kick.IsCancellationRequested)
+            {
+                try { await Task.Delay(delay, cycle.Token); }
+                catch (OperationCanceledException) when (!_stop.IsCancellationRequested) { }
+                catch (OperationCanceledException) { return; }
+            }
+            if (_kick.IsCancellationRequested) { _kick = new(); delay = TimeSpan.FromSeconds(1); continue; }
             delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
         }
     }
 
-    private async Task StreamOnceAsync()
+    private async Task StreamOnceAsync(CancellationToken token)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, _base + ".json");
         req.Headers.Accept.ParseAdd("text/event-stream");
-        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(token);
         watchdog.CancelAfter(TimeSpan.FromSeconds(30));
         using var res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, watchdog.Token);
         if (res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
