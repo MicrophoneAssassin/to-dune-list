@@ -21,6 +21,14 @@ public sealed class ItemVM : INotifyPropertyChanged
     private string _progress = "";
     public string Progress { get => _progress; set { if (Set(ref _progress, value)) Raise(nameof(ByLine)); } }
 
+    /// <summary>Left out of the compact pinned view.</summary>
+    private bool _hidden;
+    public bool Hidden { get => _hidden; set => Set(ref _hidden, value); }
+
+    /// <summary>Being dragged to a new place in the list.</summary>
+    private bool _dragging;
+    public bool Dragging { get => _dragging; set => Set(ref _dragging, value); }
+
     private bool _addingSub;
     public bool AddingSub { get => _addingSub; set => Set(ref _addingSub, value); }
 

@@ -15,6 +15,13 @@ public sealed class AppSettings
     public string HotkeyModifiers { get; set; } = "None";
     /// <summary>True once the person picked a hotkey themselves; until then they follow the app's default.</summary>
     public bool HotkeyChosen { get; set; }
+    /// <summary>Opens a small box to add one item without opening the list. Empty key = off.</summary>
+    public string QuickAddKey { get; set; } = "Oem5";
+    public string QuickAddModifiers { get; set; } = "Control";
+    /// <summary>While pinned: "all", "hideDone" or "next3".</summary>
+    public string PinnedView { get; set; } = "all";
+    /// <summary>Show the overlay only while Dune: Awakening is running.</summary>
+    public bool OnlyWhileGameRuns { get; set; }
     public double PinnedOpacity { get; set; } = 0.6;
     /// <summary>Size of everything in the window: 1 = 100%.</summary>
     public double UiScale { get; set; } = 1.0;

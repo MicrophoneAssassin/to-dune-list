@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ToDuneList"
         Title="To-Dune List"
-        Width="340" Height="480" MinWidth="260" MinHeight="220"
+        Width="340" Height="480" MinWidth="210" MinHeight="220"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="CanResizeWithGrip"
         FontFamily="Segoe UI" FontSize="14" Foreground="{StaticResource Ink}"
@@ -25,7 +25,7 @@
           <CheckBox Style="{StaticResource Check}" IsChecked="{Binding Done, Mode=OneWay}" Click="Check_Click" VerticalAlignment="Top" Margin="0,2,10,0"/>
           <StackPanel x:Name="view" Grid.Column="1" MouseLeftButtonDown="Item_MouseDown" Background="Transparent">
             <TextBlock x:Name="txt" Text="{Binding Text}" TextWrapping="Wrap" FontSize="14.5"/>
-            <TextBlock x:Name="byline" Text="{Binding ByLine}" FontSize="11.5" Foreground="{StaticResource Soft}" Margin="0,1,0,0"/>
+            <TextBlock x:Name="byline" Text="{Binding ByLine}" FontSize="11.5" TextWrapping="Wrap" Foreground="{StaticResource Soft}" Margin="0,1,0,0"/>
           </StackPanel>
           <TextBox x:Name="edit" Grid.Column="1" Visibility="Collapsed" Padding="6,3" MaxLength="200"
                    KeyDown="Edit_KeyDown" LostKeyboardFocus="Edit_LostFocus" IsVisibleChanged="Edit_IsVisibleChanged"/>
@@ -38,7 +38,7 @@
           <Grid x:Name="subWrap" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,6,0,0">
             <TextBox x:Name="subBox" Padding="6,3" MaxLength="200"
                      KeyDown="SubBox_KeyDown" LostKeyboardFocus="SubBox_LostFocus" IsVisibleChanged="SubBox_IsVisibleChanged"/>
-            <TextBlock Text="Subtask… (Enter adds, Esc closes)" Foreground="{StaticResource Done}" IsHitTestVisible="False" Margin="10,0,0,0"
+            <TextBlock Text="Subtask… (Enter adds, Esc closes)" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Done}" IsHitTestVisible="False" Margin="10,0,0,0"
                        VerticalAlignment="Center" FontSize="13">
               <TextBlock.Style>
                 <Style TargetType="TextBlock">
@@ -70,6 +70,12 @@
         <DataTrigger Binding="{Binding AddingSub}" Value="True">
           <Setter TargetName="subWrap" Property="Visibility" Value="Visible"/>
         </DataTrigger>
+        <DataTrigger Binding="{Binding Dragging}" Value="True">
+          <Setter TargetName="row" Property="Opacity" Value="0.35"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Hidden}" Value="True">
+          <Setter TargetName="row" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
         <DataTrigger Binding="{Binding Done}" Value="True">
           <Setter TargetName="txt" Property="Foreground" Value="{StaticResource Done}"/>
           <Setter TargetName="txt" Property="TextDecorations" Value="Strikethrough"/>
@@ -82,7 +88,7 @@
     </DataTemplate>
   </Window.Resources>
 
-  <Border x:Name="Slate" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="14">
+  <Border x:Name="Slate" VerticalAlignment="Stretch" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="14">
     <Border.LayoutTransform>
       <ScaleTransform x:Name="UiScaleTransform" ScaleX="1" ScaleY="1"/>
     </Border.LayoutTransform>
@@ -95,24 +101,21 @@
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
 
-      <!-- Header: drag to move -->
-      <Border x:Name="Header" Grid.Row="0" Padding="12,8,8,8" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1"
+      <!-- Header: tabs on the left, buttons on the right, drag the space between to move. Hidden while pinned. -->
+      <Border x:Name="Header" Grid.Row="0" Padding="6,6,4,6" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1"
               Background="Transparent" MouseLeftButtonDown="Header_MouseDown">
-        <DockPanel LastChildFill="True">
-          <StackPanel x:Name="HeaderButtons" DockPanel.Dock="Right" Orientation="Horizontal">
-            <Border Background="#33000000" CornerRadius="8" Padding="2" Margin="0,0,4,0">
-              <StackPanel Orientation="Horizontal">
-                <Button x:Name="TabList" Style="{StaticResource TabBtn}" Content="List" Click="TabList_Click"/>
-                <Button x:Name="TabNotes" Style="{StaticResource TabBtn}" Content="Notes" Click="TabNotes_Click"/>
-              </StackPanel>
-            </Border>
+        <DockPanel x:Name="HeaderButtons" LastChildFill="False">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
             <Button Style="{StaticResource IconBtn}" Content="&#xE713;" ToolTip="Settings" Click="Gear_Click"/>
             <Button Style="{StaticResource IconBtn}" Content="&#xE718;" ToolTip="Pin over the game" Click="Pin_Click"/>
             <Button Style="{StaticResource IconBtn}" Content="&#xE921;" ToolTip="Hide (the hotkey brings it back)" Click="Hide_Click"/>
           </StackPanel>
-          <TextBlock VerticalAlignment="Center" FontFamily="{StaticResource Title}" FontWeight="SemiBold" FontSize="16" TextTrimming="CharacterEllipsis">
-            <Run Text="To-"/><Run Text="Dune" Foreground="{StaticResource Accent}"/><Run Text=" List"/>
-          </TextBlock>
+          <Border DockPanel.Dock="Left" Background="#33000000" CornerRadius="8" Padding="2" Margin="0,0,4,0">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="TabList" Style="{StaticResource TabBtn}" Content="List" Click="TabList_Click"/>
+              <Button x:Name="TabNotes" Style="{StaticResource TabBtn}" Content="Notes" Click="TabNotes_Click"/>
+            </StackPanel>
+          </Border>
         </DockPanel>
       </Border>
 
@@ -120,15 +123,21 @@
       <!-- Covers the list while open, and scrolls if the window is short. -->
       <Border x:Name="SettingsPanel" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="1" Visibility="Collapsed" Background="{StaticResource Panel}"
               BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="12,10">
-          <TextBlock Text="Your name" Foreground="{StaticResource Soft}" FontSize="12"/>
+          <TextBlock Text="Your name" TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="12"/>
           <TextBox x:Name="NameBox" MaxLength="40" Margin="0,3,0,10" LostKeyboardFocus="NameBox_LostFocus"/>
 
-          <TextBlock Text="Show / hide hotkey" Foreground="{StaticResource Soft}" FontSize="12"/>
+          <TextBlock Text="Show / hide hotkey" TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="12"/>
           <DockPanel Margin="0,3,0,10">
-            <Button x:Name="HotkeyBtn" Style="{StaticResource GhostBtn}" MinWidth="120" HorizontalAlignment="Left" Click="HotkeyBtn_Click" PreviewKeyDown="HotkeyBtn_PreviewKeyDown" LostKeyboardFocus="HotkeyBtn_LostFocus"/>
+            <Button x:Name="HotkeyBtn" Style="{StaticResource GhostBtn}" MinWidth="100" HorizontalAlignment="Left" VerticalAlignment="Top" Click="HotkeyBtn_Click" PreviewKeyDown="HotkeyBtn_PreviewKeyDown" LostKeyboardFocus="HotkeyBtn_LostFocus"/>
             <TextBlock x:Name="HotkeyHint" Text="Click, then press a key" Foreground="{StaticResource Soft}" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
+          </DockPanel>
+
+          <TextBlock Text="Quick-add hotkey (add one item without opening the list)" TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="12"/>
+          <DockPanel Margin="0,3,0,10">
+            <Button x:Name="QuickAddBtn" Style="{StaticResource GhostBtn}" MinWidth="100" HorizontalAlignment="Left" VerticalAlignment="Top" Click="HotkeyBtn_Click" PreviewKeyDown="HotkeyBtn_PreviewKeyDown" LostKeyboardFocus="HotkeyBtn_LostFocus"/>
+            <TextBlock x:Name="QuickAddHint" Text="Click, then press a key. Del turns it off." Foreground="{StaticResource Soft}" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
           </DockPanel>
 
           <DockPanel>
@@ -136,12 +145,27 @@
             <TextBlock Text="Size" Foreground="{StaticResource Soft}" FontSize="12"/>
           </DockPanel>
           <Slider x:Name="ScaleSlider" Minimum="0.75" Maximum="2" SmallChange="0.05" LargeChange="0.25" TickFrequency="0.05" IsSnapToTickEnabled="True"
-                  Margin="0,3,0,10" ValueChanged="ScaleSlider_ValueChanged"/>
+                  Margin="0,3,0,10" ValueChanged="ScaleSlider_ValueChanged"
+                  Thumb.DragStarted="ScaleSlider_DragStarted" Thumb.DragCompleted="ScaleSlider_DragCompleted"/>
 
-          <TextBlock Text="Background when pinned (left = see-through)" Foreground="{StaticResource Soft}" FontSize="12"/>
+          <TextBlock Text="Background when pinned (left = see-through)" TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="12"/>
           <Slider x:Name="OpacitySlider" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.1" Margin="0,3,0,10" ValueChanged="OpacitySlider_ValueChanged"/>
 
-          <TextBlock Text="List link (send this to your friend)" Foreground="{StaticResource Soft}" FontSize="12"/>
+          <TextBlock Text="While pinned, show" TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="12"/>
+          <Border Background="#33000000" CornerRadius="8" Padding="2" Margin="0,3,0,10" HorizontalAlignment="Left">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="ViewAllBtn" Style="{StaticResource TabBtn}" Content="Everything" Click="PinnedView_Click"/>
+              <Button x:Name="ViewHideDoneBtn" Style="{StaticResource TabBtn}" Content="Hide done" Click="PinnedView_Click"/>
+              <Button x:Name="ViewNext3Btn" Style="{StaticResource TabBtn}" Content="Next 3" Click="PinnedView_Click"/>
+            </StackPanel>
+          </Border>
+
+          <DockPanel Margin="0,0,0,10" Background="Transparent" Cursor="Hand" MouseLeftButtonUp="GameOnlyRow_Click">
+            <CheckBox x:Name="GameOnlyBox" Style="{StaticResource Check}" IsHitTestVisible="False" VerticalAlignment="Top" Margin="0,1,8,0"/>
+            <TextBlock Text="Only show while Dune: Awakening is running" TextWrapping="Wrap" FontSize="13"/>
+          </DockPanel>
+
+          <TextBlock Text="List link (share it to play together)" TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="12"/>
           <DockPanel Margin="0,3,0,6">
             <Button DockPanel.Dock="Right" Style="{StaticResource GhostBtn}" Content="Copy" Margin="6,0,0,0" Click="CopyLink_Click"/>
             <TextBox x:Name="LinkBox" IsReadOnly="True" FontSize="12"/>
@@ -153,16 +177,14 @@
 
           <!-- About / updates -->
           <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
-            <DockPanel>
-              <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="8,0,0,0">
-                <Button x:Name="CheckUpdatesBtn" Style="{StaticResource GhostBtn}" Content="Check for updates" Click="CheckUpdates_Click"/>
-                <Button x:Name="RestartUpdateBtn" Style="{StaticResource PrimaryBtn}" Content="Restart to update" Margin="0,6,0,0" Visibility="Collapsed" Click="RestartUpdate_Click"/>
-              </StackPanel>
-              <StackPanel VerticalAlignment="Center">
-                <TextBlock x:Name="VersionText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock x:Name="UpdateStatus" Foreground="{StaticResource Soft}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
-              </StackPanel>
-            </DockPanel>
+            <StackPanel>
+              <TextBlock x:Name="VersionText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock x:Name="UpdateStatus" Foreground="{StaticResource Soft}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,8"/>
+              <WrapPanel>
+                <Button x:Name="CheckUpdatesBtn" Style="{StaticResource GhostBtn}" Content="Check for updates" Margin="0,0,6,6" Click="CheckUpdates_Click"/>
+                <Button x:Name="RestartUpdateBtn" Style="{StaticResource PrimaryBtn}" Content="Restart to update" Margin="0,0,0,6" Visibility="Collapsed" Click="RestartUpdate_Click"/>
+              </WrapPanel>
+            </StackPanel>
           </Border>
         </StackPanel>
         </ScrollViewer>
@@ -171,16 +193,23 @@
       <!-- Main content -->
       <Grid Grid.Row="2">
         <ScrollViewer x:Name="ListView" VerticalScrollBarVisibility="Auto" Padding="6,6,10,6">
+          <Grid x:Name="DropArea">
           <StackPanel>
             <TextBlock x:Name="EmptyText" Text="Nothing on the list yet. Add your next step below." Foreground="{StaticResource Soft}"
                        TextWrapping="Wrap" TextAlignment="Center" Margin="10,24"/>
             <ItemsControl x:Name="OpenList" ItemTemplate="{StaticResource ItemTemplate}"/>
+            <TextBlock x:Name="MoreText" Foreground="{StaticResource Soft}" FontSize="12" Margin="10,2,0,2" Visibility="Collapsed"/>
             <DockPanel x:Name="DoneHeader" Margin="8,12,4,4">
               <Button x:Name="ClearDoneBtn" DockPanel.Dock="Right" Style="{StaticResource LinkBtn}" Content="Clear done" Click="ClearDone_Click"/>
               <TextBlock x:Name="DoneTitle" Foreground="{StaticResource Soft}" FontSize="12" VerticalAlignment="Center"/>
             </DockPanel>
             <ItemsControl x:Name="DoneList" ItemTemplate="{StaticResource ItemTemplate}"/>
           </StackPanel>
+          <!-- Where a dragged item will land -->
+          <Canvas IsHitTestVisible="False">
+            <Rectangle x:Name="DropLine" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{StaticResource Accent}" Visibility="Collapsed"/>
+          </Canvas>
+          </Grid>
         </ScrollViewer>
 
         <TextBox x:Name="NotesBox" Visibility="Collapsed" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" MaxLength="20000"
@@ -191,13 +220,13 @@
         <ScrollViewer x:Name="SetupPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Background="{StaticResource Panel}">
           <StackPanel Margin="16,14">
             <Button x:Name="SetupBack" Style="{StaticResource LinkBtn}" Content="← Back to my list" HorizontalAlignment="Left" Margin="-4,0,0,8" Visibility="Collapsed" Click="SetupBack_Click"/>
-            <TextBlock Text="Connect a list" FontFamily="{StaticResource Title}" FontWeight="SemiBold" FontSize="17" Margin="0,0,0,8"/>
+            <TextBlock Text="Connect a list" TextWrapping="Wrap" FontFamily="{StaticResource Title}" FontWeight="SemiBold" FontSize="17" Margin="0,0,0,8"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="13" Margin="0,0,0,12"
                        Text="Got a list link from your friend? Paste it here. It's a Firebase link containing /lists/, or a Google Sheet link from script.google.com ending in /exec."/>
             <TextBox x:Name="JoinBox" FontSize="12"/>
             <Button Style="{StaticResource PrimaryBtn}" Content="Join list" HorizontalAlignment="Left" Margin="0,8,0,18" Click="Join_Click"/>
 
-            <TextBlock Text="Start a list in a Google Sheet" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="Start a list in a Google Sheet" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="13" Margin="0,0,0,8">
               <Run Text="1. Make a new Google Sheet, open Extensions → Apps Script and paste the setup script."/>
               <LineBreak/><Run Text="2. Deploy → New deployment → Web app. Execute as Me, access Anyone."/>
@@ -205,7 +234,7 @@
             </TextBlock>
             <Button Style="{StaticResource GhostBtn}" Content="Copy setup script" HorizontalAlignment="Left" Margin="0,0,0,18" Click="CopyScript_Click"/>
 
-            <TextBlock Text="Or start a list in Firebase" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="Or start a list in Firebase" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="13" Margin="0,0,0,8"
                        Text="Instant sync. Paste your Firebase Realtime Database URL (see the README). The app makes a private list and gives you a link to share."/>
             <TextBox x:Name="DbBox" FontSize="12"/>
@@ -228,7 +257,7 @@
           <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Content="Add" Margin="8,0,10,0" Click="Add_Click"/>
           <Grid>
             <TextBox x:Name="AddBox" MaxLength="200" KeyDown="AddBox_KeyDown"/>
-            <TextBlock Text="Add a next step…" Foreground="{StaticResource Done}" IsHitTestVisible="False" Margin="10,0,0,0" VerticalAlignment="Center">
+            <TextBlock Text="Add a next step…" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Done}" IsHitTestVisible="False" Margin="10,0,0,0" VerticalAlignment="Center">
               <TextBlock.Style>
                 <Style TargetType="TextBlock">
                   <Setter Property="Visibility" Value="Collapsed"/>

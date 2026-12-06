@@ -101,7 +101,61 @@ public partial class MainWindow : Window
             ShowSetup();
             EnterEdit();
         }
+        ShowPinnedViewChoice();
+        GameOnlyBox.IsChecked = _settings.OnlyWhileGameRuns;
+        _gameTimer.Tick += async (_, _) => await CheckGameAsync();
+        _gameTimer.Start();
+        _ = CheckGameAsync(startup: true);
         _ = CheckForUpdatesAsync();
+    }
+
+    // ------------------------------------------------------------ show only while the game runs
+
+    private readonly DispatcherTimer _gameTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private bool? _gameRunning;
+    private bool _checkingGame;
+
+    /// <summary>
+    /// True if Dune: Awakening is running (DuneSandbox.exe, DuneSandbox-Win64-Shipping.exe, DuneSandbox_BE.exe).
+    /// Only reads names from Windows' process list; never opens or touches the game's process.
+    /// </summary>
+    private static bool IsGameRunning()
+    {
+        var all = System.Diagnostics.Process.GetProcesses();
+        try { return all.Any(p => p.ProcessName.StartsWith("DuneSandbox", StringComparison.OrdinalIgnoreCase)); }
+        finally { foreach (var p in all) p.Dispose(); }
+    }
+
+    /// <summary>Shows the overlay (pinned) when the game starts and hides it when the game closes.</summary>
+    private async Task CheckGameAsync(bool startup = false)
+    {
+        if (!_settings.OnlyWhileGameRuns || _checkingGame) { if (!_settings.OnlyWhileGameRuns) _gameRunning = null; return; }
+        _checkingGame = true;
+        try
+        {
+            bool running = await Task.Run(IsGameRunning);
+            if (!_settings.OnlyWhileGameRuns) return;
+            bool changed = _gameRunning != running;
+            _gameRunning = running;
+            if (startup) { if (!running && IsVisible && _mode == Mode.Pinned) Hide(); return; }
+            if (!changed) return;
+            if (running && !IsVisible && _sync != null) { Show(); EnterPinned(restoreFocus: false); }
+            else if (!running && IsVisible) HideOverlay();
+        }
+        catch { /* couldn't list processes this time; try again on the next tick */ }
+        finally { _checkingGame = false; }
+    }
+
+    private async void GameOnlyRow_Click(object sender, MouseButtonEventArgs e)
+    {
+        _settings.OnlyWhileGameRuns = !_settings.OnlyWhileGameRuns;
+        _settings.Save();
+        GameOnlyBox.IsChecked = _settings.OnlyWhileGameRuns;
+        // Don't hide the window out from under Settings: just note whether the game is running now,
+        // so the overlay hides when it closes and comes back when it starts.
+        _gameRunning = _settings.OnlyWhileGameRuns ? await Task.Run(IsGameRunning) : null;
+        if (_settings.OnlyWhileGameRuns)
+            SetStatus(_gameRunning == true ? "Will hide when the game closes." : "Will show when the game starts.");
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -111,6 +165,11 @@ public partial class MainWindow : Window
             handled = true;
             if (!IsVisible || _mode == Mode.Pinned) EnterEdit();
             else EnterPinned(restoreFocus: true);
+        }
+        else if (msg == Native.WM_HOTKEY && wParam.ToInt32() == QuickAddId)
+        {
+            handled = true;
+            OpenQuickAdd();
         }
         return IntPtr.Zero;
     }
@@ -127,10 +186,12 @@ public partial class MainWindow : Window
         Slate.Background = (Brush)FindResource("Panel");
         Slate.BorderBrush = (Brush)FindResource("Line");
         ClearDoneBtn.Visibility = Visibility.Visible;
-        HeaderButtons.Visibility = Visibility.Visible;
+        Header.Visibility = Visibility.Visible;
         Header.BorderBrush = (Brush)FindResource("Line");
         ResizeMode = ResizeMode.CanResizeWithGrip;
+        Slate.VerticalAlignment = VerticalAlignment.Stretch;
         UpdateAddBar();
+        RefreshPinnedView();
         Native.ForceForeground(_hwnd);
         Activate();
         FocusInput();
@@ -155,13 +216,16 @@ public partial class MainWindow : Window
         if (_notesDirty) { _notesTimer.Stop(); _ = SaveNotesAsync(); }
         _mode = Mode.Pinned;
         SettingsPanel.Visibility = Visibility.Collapsed;
-        HeaderButtons.Visibility = Visibility.Collapsed;
+        Header.Visibility = Visibility.Collapsed; // pinned: just the list
         UpdateAddBar();
         Header.BorderBrush = Brushes.Transparent;
         Slate.BorderBrush = Brushes.Transparent;
         ClearDoneBtn.Visibility = Visibility.Collapsed;
         ApplyPinnedBackground();
         ResizeMode = ResizeMode.NoResize;
+        // Pinned, the panel shrinks to fit what it shows; the rest of the window is invisible and click-through.
+        Slate.VerticalAlignment = VerticalAlignment.Top;
+        RefreshPinnedView();
         Native.SetExStyle(_hwnd, Native.GetExStyle(_hwnd) | Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW);
         if (restoreFocus && _prevForeground != IntPtr.Zero && Native.IsWindow(_prevForeground))
             Native.SetForegroundWindow(_prevForeground);
@@ -222,81 +286,112 @@ public partial class MainWindow : Window
         return string.Join("+", parts);
     }
 
-    private (Key key, ModifierKeys mods) CurrentHotkey()
+    private const int QuickAddId = 2;
+    private int _capturingId; // which hotkey button is waiting for a key (0 = none)
+    private bool _quickAddOk;
+
+    private (Key key, ModifierKeys mods) CurrentHotkey(int id = HotkeyId)
     {
+        if (id == QuickAddId)
+        {
+            if (string.IsNullOrEmpty(_settings.QuickAddKey) || !Enum.TryParse<Key>(_settings.QuickAddKey, out var qk)) return (Key.None, ModifierKeys.None);
+            return (qk, Enum.TryParse<ModifierKeys>(_settings.QuickAddModifiers, out var qm) ? qm : ModifierKeys.None);
+        }
         var key = Enum.TryParse<Key>(_settings.HotkeyKey, out var k) ? k : Key.Oem5;
         var mods = Enum.TryParse<ModifierKeys>(_settings.HotkeyModifiers, out var m) ? m : ModifierKeys.None;
         return (key, mods);
     }
 
-    private bool TryRegister(Key key, ModifierKeys mods)
+    private bool TryRegister(int id, Key key, ModifierKeys mods)
     {
-        Native.UnregisterHotKey(_hwnd, HotkeyId);
+        Native.UnregisterHotKey(_hwnd, id);
+        if (key == Key.None) return false;
         uint flags = Native.MOD_NOREPEAT;
         if (mods.HasFlag(ModifierKeys.Alt)) flags |= Native.MOD_ALT;
         if (mods.HasFlag(ModifierKeys.Control)) flags |= Native.MOD_CONTROL;
         if (mods.HasFlag(ModifierKeys.Shift)) flags |= Native.MOD_SHIFT;
         if (mods.HasFlag(ModifierKeys.Windows)) flags |= Native.MOD_WIN;
-        return Native.RegisterHotKey(_hwnd, HotkeyId, flags, (uint)KeyInterop.VirtualKeyFromKey(key));
+        return Native.RegisterHotKey(_hwnd, id, flags, (uint)KeyInterop.VirtualKeyFromKey(key));
     }
 
     private void RegisterHotkey()
     {
-        var (key, mods) = CurrentHotkey();
-        _hotkeyOk = TryRegister(key, mods);
+        var (key, mods) = CurrentHotkey(HotkeyId);
+        _hotkeyOk = TryRegister(HotkeyId, key, mods);
         HotkeyBtn.Content = HotkeyLabel(key, mods);
         if (!_hotkeyOk) SetStatus($"{HotkeyLabel(key, mods)} is taken by another app. Pick a new hotkey in Settings.");
+
+        var (qk, qm) = CurrentHotkey(QuickAddId);
+        _quickAddOk = qk != Key.None && TryRegister(QuickAddId, qk, qm);
+        QuickAddBtn.Content = qk == Key.None ? "Off" : HotkeyLabel(qk, qm);
+        if (qk != Key.None && !_quickAddOk) QuickAddHint.Text = $"{HotkeyLabel(qk, qm)} is taken by another app. Pick another.";
     }
+
+    private int IdOf(object sender) => sender == QuickAddBtn ? QuickAddId : HotkeyId;
+    private Button HotkeyButton(int id) => id == QuickAddId ? QuickAddBtn : HotkeyBtn;
+    private TextBlock HotkeyHintFor(int id) => id == QuickAddId ? QuickAddHint : HotkeyHint;
+    private static string DefaultHint(int id) => id == QuickAddId ? "Click, then press a key. Del turns it off." : "Click, then press a key";
+    private static string HotkeyName(int id) => id == QuickAddId ? "quick-add" : "show / hide";
 
     private void HotkeyBtn_Click(object sender, RoutedEventArgs e)
     {
-        _capturingHotkey = true;
-        Native.UnregisterHotKey(_hwnd, HotkeyId); // so pressing the current key reaches us
-        HotkeyBtn.Content = "Press a key…";
-        HotkeyHint.Text = "Esc to cancel";
-        HotkeyBtn.Focus();
+        int id = IdOf(sender);
+        _capturingId = id; _capturingHotkey = true;
+        Native.UnregisterHotKey(_hwnd, id); // so pressing the current key reaches us
+        HotkeyButton(id).Content = "Press a key…";
+        HotkeyHintFor(id).Text = "Esc to cancel";
+        HotkeyButton(id).Focus();
+    }
+
+    private void EndCapture(int id, string? hint = null)
+    {
+        _capturingId = 0; _capturingHotkey = false;
+        RegisterHotkey();
+        HotkeyHintFor(id).Text = hint ?? DefaultHint(id);
     }
 
     private void HotkeyBtn_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (!_capturingHotkey) return;
-        _capturingHotkey = false;
-        RegisterHotkey();
-        HotkeyHint.Text = "Click, then press a key";
+        int id = IdOf(sender);
+        if (_capturingId == id) EndCapture(id);
     }
 
     private void HotkeyBtn_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (!_capturingHotkey) return;
+        int id = IdOf(sender);
+        if (_capturingId != id) return;
         e.Handled = true;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
             return; // wait for the real key
-        _capturingHotkey = false;
-        if (key == Key.Escape) { RegisterHotkey(); HotkeyHint.Text = "Click, then press a key"; return; }
-
         var mods = Keyboard.Modifiers;
-        if (mods == ModifierKeys.None && !BareKeysAllowed.Contains(key))
+        if (key == Key.Escape) { EndCapture(id); return; }
+
+        if (id == QuickAddId && mods == ModifierKeys.None && key is Key.Delete or Key.Back)
         {
-            RegisterHotkey();
-            HotkeyHint.Text = $"{HotkeyLabel(key, mods)} alone would block typing it in game. Use \\, an F-key, or add Ctrl, Shift or Alt.";
+            _settings.QuickAddKey = ""; _settings.QuickAddModifiers = "None"; _settings.Save();
+            EndCapture(id, "Quick add is off. Click to set a key.");
             return;
         }
-        if (TryRegister(key, mods))
+        if (mods == ModifierKeys.None && !BareKeysAllowed.Contains(key))
         {
-            _settings.HotkeyKey = key.ToString();
-            _settings.HotkeyModifiers = mods.ToString();
-            _settings.HotkeyChosen = true;
+            EndCapture(id, $"{HotkeyLabel(key, mods)} alone would block typing it in game. Use \\, an F-key, or add Ctrl, Shift or Alt.");
+            return;
+        }
+        int other = id == QuickAddId ? HotkeyId : QuickAddId;
+        if (CurrentHotkey(other) == (key, mods))
+        {
+            EndCapture(id, $"That's already the {HotkeyName(other)} hotkey.");
+            return;
+        }
+        if (TryRegister(id, key, mods))
+        {
+            if (id == QuickAddId) { _settings.QuickAddKey = key.ToString(); _settings.QuickAddModifiers = mods.ToString(); }
+            else { _settings.HotkeyKey = key.ToString(); _settings.HotkeyModifiers = mods.ToString(); _settings.HotkeyChosen = true; }
             _settings.Save();
-            _hotkeyOk = true;
-            HotkeyBtn.Content = HotkeyLabel(key, mods);
-            HotkeyHint.Text = "Saved";
+            EndCapture(id, "Saved");
         }
-        else
-        {
-            RegisterHotkey();
-            HotkeyHint.Text = $"{HotkeyLabel(key, mods)} is taken by another app. Try another.";
-        }
+        else EndCapture(id, $"{HotkeyLabel(key, mods)} is taken by another app. Try another.");
     }
 
     // ------------------------------------------------------------ tray
@@ -350,6 +445,7 @@ public partial class MainWindow : Window
             try { _updates.WaitExitThenApplyUpdates(_pendingUpdate.TargetFullRelease, silent: true, restart: false); } catch { }
         }
         Native.UnregisterHotKey(_hwnd, HotkeyId);
+        Native.UnregisterHotKey(_hwnd, QuickAddId);
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         _sync?.Dispose();
         Application.Current.Shutdown();
@@ -487,6 +583,15 @@ public partial class MainWindow : Window
         }
         foreach (var gone in _items.Keys.Where(k => !seen.Contains(k)).ToList()) _items.Remove(gone);
 
+        RebuildSections();
+        RefreshEmpty();
+
+        ReceiveNotes(Str(tree["notes"]?["text"]));
+    }
+
+    /// <summary>Lays out the Open and Done sections from _items: by position (at), subtasks right under their parent.</summary>
+    private void RebuildSections()
+    {
         // Subtasks sit right under their parent and move with it; one whose parent is gone shows as a normal item.
         var kidsOf = _items.Values.Where(v => v.ParentId is string p && _items.ContainsKey(p))
             .GroupBy(v => v.ParentId!)
@@ -510,9 +615,46 @@ public partial class MainWindow : Window
         }
         Reconcile(_open, Section(done: false));
         Reconcile(_done, Section(done: true));
-        RefreshEmpty();
+    }
 
-        ReceiveNotes(Str(tree["notes"]?["text"]));
+    /// <summary>While pinned, leaves out what the chosen view hides (done items, or all but the next 3).</summary>
+    private void RefreshPinnedView()
+    {
+        string view = _mode == Mode.Pinned ? _settings.PinnedView : "all";
+        bool hideDone = view is "hideDone" or "next3";
+        int shown = 0, more = 0;
+        bool parentShown = true;
+        foreach (var vm in _open)
+        {
+            if (!vm.IsSub)
+            {
+                parentShown = view != "next3" || shown < 3;
+                if (parentShown) shown++; else more++;
+                vm.Hidden = !parentShown;
+            }
+            else vm.Hidden = !parentShown || (hideDone && vm.Done);
+        }
+        bool anyDone = _done.Count > 0;
+        DoneList.Visibility = hideDone ? Visibility.Collapsed : Visibility.Visible;
+        if (hideDone) DoneHeader.Visibility = Visibility.Collapsed;
+        else DoneHeader.Visibility = anyDone ? Visibility.Visible : Visibility.Collapsed;
+        MoreText.Text = $"+{more} more";
+        MoreText.Visibility = more > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void PinnedView_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.PinnedView = sender == ViewNext3Btn ? "next3" : sender == ViewHideDoneBtn ? "hideDone" : "all";
+        _settings.Save();
+        ShowPinnedViewChoice();
+        RefreshPinnedView();
+    }
+
+    private void ShowPinnedViewChoice()
+    {
+        ViewAllBtn.Tag = _settings.PinnedView is not ("hideDone" or "next3") ? "on" : null;
+        ViewHideDoneBtn.Tag = _settings.PinnedView == "hideDone" ? "on" : null;
+        ViewNext3Btn.Tag = _settings.PinnedView == "next3" ? "on" : null;
     }
 
     private static string Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
@@ -536,6 +678,7 @@ public partial class MainWindow : Window
         int doneCount = _done.Count(v => !v.IsSub);
         DoneHeader.Visibility = doneCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         DoneTitle.Text = $"Done ({doneCount})";
+        RefreshPinnedView();
     }
 
     private async Task Write(Func<IListBackend, Task> op)
@@ -559,9 +702,32 @@ public partial class MainWindow : Window
         var text = AddBox.Text.Trim();
         if (text.Length == 0) return;
         AddBox.Text = "";
+        AddItem(text);
+        AddBox.Focus();
+    }
+
+    private void AddItem(string text)
+    {
         var item = new JsonObject { ["text"] = text, ["done"] = false, ["by"] = Me(), ["at"] = Now() };
         _ = Write(s => s.PutAsync("items/" + SyncClient.NewId(), item));
-        AddBox.Focus();
+    }
+
+    // ---- quick add: a small box from anywhere, then straight back to the game
+
+    private QuickAddWindow? _quickAdd;
+
+    private void OpenQuickAdd()
+    {
+        if (_sync == null) { EnterEdit(); return; } // no list yet: show setup instead
+        if (_mode == Mode.Edit && IsVisible && IsActive) { ShowTab("list"); AddBox.Focus(); return; } // already editing
+        if (_quickAdd == null)
+        {
+            _quickAdd = new QuickAddWindow();
+            _quickAdd.Submitted += text => { AddItem(text); SetStatus($"Added “{Shorten(text)}”"); };
+        }
+        double scale = UiScaleTransform.ScaleX;
+        double width = Math.Max(ActualWidth > 0 ? ActualWidth : _settings.Width, 260 * scale);
+        _quickAdd.Open(Left, Top, width, scale);
     }
 
     private void Check_Click(object sender, RoutedEventArgs e)
@@ -663,7 +829,130 @@ public partial class MainWindow : Window
 
     private void Item_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount == 2 && ((FrameworkElement)sender).DataContext is ItemVM vm) { vm.Editing = true; e.Handled = true; }
+        if (((FrameworkElement)sender).DataContext is not ItemVM vm) return;
+        if (e.ClickCount == 2) { CancelDrag(); vm.Editing = true; e.Handled = true; return; }
+        // Might be the start of a drag; it only becomes one once the mouse moves a little.
+        if (_mode == Mode.Edit && !vm.Done && _open.Contains(vm)) { _dragItem = vm; _dragStart = e.GetPosition(DropArea); }
+    }
+
+    // ---- drag to reorder (open items only; subtasks move among their siblings)
+
+    private ItemVM? _dragItem;
+    private Point _dragStart;
+    private bool _dragging;
+    private (ItemVM? Before, ItemVM? After)? _dropSlot;
+
+    protected override void OnPreviewMouseMove(MouseEventArgs e)
+    {
+        base.OnPreviewMouseMove(e);
+        if (_dragItem == null) return;
+        if (e.LeftButton != MouseButtonState.Pressed) { CancelDrag(); return; }
+        var pos = e.GetPosition(DropArea);
+        if (!_dragging)
+        {
+            if (Math.Abs(pos.Y - _dragStart.Y) < 6 && Math.Abs(pos.X - _dragStart.X) < 6) return;
+            _dragging = true;
+            _dragItem.Dragging = true;
+            Mouse.Capture(DropArea, CaptureMode.SubTree);
+            Mouse.OverrideCursor = Cursors.SizeNS;
+        }
+        UpdateDropSlot(pos.Y);
+        e.Handled = true;
+    }
+
+    protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseLeftButtonUp(e);
+        if (_dragging && _dragItem != null && _dropSlot is var (before, after)) { e.Handled = true; MoveItem(_dragItem, before, after); }
+        CancelDrag();
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (_dragging && Mouse.Captured == null) CancelDrag();
+    }
+
+    private void CancelDrag()
+    {
+        if (_dragItem != null) _dragItem.Dragging = false;
+        bool wasDragging = _dragging;
+        _dragItem = null; _dragging = false; _dropSlot = null;
+        DropLine.Visibility = Visibility.Collapsed;
+        Mouse.OverrideCursor = null;
+        if (wasDragging && Mouse.Captured == DropArea) DropArea.ReleaseMouseCapture();
+    }
+
+    /// <summary>The rows the dragged item can be placed between: other top-level items, or its own siblings.</summary>
+    private List<ItemVM> DropPeers(ItemVM dragged) => dragged.IsSub
+        ? _open.Where(v => v != dragged && v.IsSub && v.ParentId == dragged.ParentId).ToList()
+        : _open.Where(v => v != dragged && !v.IsSub).ToList();
+
+    private (double Top, double Bottom)? RowBounds(ItemVM vm)
+    {
+        if (OpenList.ItemContainerGenerator.ContainerFromItem(vm) is not FrameworkElement c || !c.IsVisible || c.ActualHeight <= 0) return null;
+        double top = c.TranslatePoint(new Point(0, 0), DropArea).Y;
+        return (top, top + c.ActualHeight);
+    }
+
+    /// <summary>Bottom of an item's block: the item plus its subtasks.</summary>
+    private double? BlockBottom(ItemVM vm)
+    {
+        double? bottom = RowBounds(vm)?.Bottom;
+        if (!vm.IsSub)
+            foreach (var k in _open.Where(k => k.IsSub && k.ParentId == vm.Id))
+                if (RowBounds(k) is var (_, b)) bottom = Math.Max(bottom ?? b, b);
+        return bottom;
+    }
+
+    private void UpdateDropSlot(double mouseY)
+    {
+        if (_dragItem == null) return;
+        var peers = DropPeers(_dragItem);
+        if (peers.Count == 0) { _dropSlot = null; DropLine.Visibility = Visibility.Collapsed; return; }
+
+        // Candidate gaps: above each peer, and below the last one.
+        var slots = new List<(double Y, ItemVM? Before, ItemVM? After)>();
+        for (int i = 0; i < peers.Count; i++)
+            if (RowBounds(peers[i]) is var (top, _)) slots.Add((top, i > 0 ? peers[i - 1] : null, peers[i]));
+        if (BlockBottom(peers[^1]) is double end) slots.Add((end, peers[^1], null));
+        if (slots.Count == 0) return;
+
+        var best = slots.OrderBy(sl => Math.Abs(sl.Y - mouseY)).First();
+        _dropSlot = (best.Before, best.After);
+        double indent = _dragItem.IsSub ? 34 : 4;
+        Canvas.SetLeft(DropLine, indent);
+        Canvas.SetTop(DropLine, best.Y - 1.5);
+        DropLine.Width = Math.Max(20, DropArea.ActualWidth - indent - 4);
+        DropLine.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Moves an item between two neighbours by giving it a position (at) between theirs.</summary>
+    private void MoveItem(ItemVM item, ItemVM? before, ItemVM? after)
+    {
+        var peers = DropPeers(item);
+        double newAt;
+        if (before == null && after == null) return;
+        else if (before == null) newAt = after!.At - 1000;
+        else if (after == null) newAt = before.At + 1000;
+        else if (after.At - before.At > 0.02) newAt = (before.At + after.At) / 2;
+        else
+        {
+            // No room between them (a Google Sheet keeps about 15 digits): space this group out again.
+            int index = after == null ? peers.Count : peers.IndexOf(after);
+            peers.Insert(index, item);
+            double start = peers[0].At;
+            var changes = new List<(ItemVM Vm, double At)>();
+            for (int i = 0; i < peers.Count; i++) changes.Add((peers[i], start + i * 1000));
+            foreach (var (vm, at) in changes) vm.At = at;
+            RebuildSections();
+            _ = Write(async s => { foreach (var (vm, at) in changes) await s.PatchAsync("items/" + vm.Id, new JsonObject { ["at"] = at }); });
+            return;
+        }
+        if (Math.Abs(newAt - item.At) < 1e-9) return;
+        item.At = newAt;
+        RebuildSections();
+        _ = Write(s => s.PatchAsync("items/" + item.Id, new JsonObject { ["at"] = newAt }));
     }
 
     private void Edit_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -809,6 +1098,8 @@ public partial class MainWindow : Window
             LinkBox.Text = _settings.ListUrl ?? "";
             var (k, m) = CurrentHotkey();
             HotkeyBtn.Content = HotkeyLabel(k, m);
+            ShowPinnedViewChoice();
+            GameOnlyBox.IsChecked = _settings.OnlyWhileGameRuns;
         }
     }
 
@@ -818,12 +1109,25 @@ public partial class MainWindow : Window
         if (name.Length > 0 && name != _settings.Name) { _settings.Name = name; _settings.Save(); }
     }
 
-    private const double BaseMinWidth = 260, BaseMinHeight = 220;
+    private const double BaseMinWidth = 210, BaseMinHeight = 220;
+
+    private bool _draggingScale;
 
     private void ScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (!IsLoaded) return;
+        // While dragging, only the label follows; resizing now would move the slider out from under the mouse.
+        if (_draggingScale) { ScaleText.Text = $"{Math.Round(e.NewValue * 100)}%"; return; }
         ApplyScale(Math.Round(e.NewValue, 2), resizeWindow: true);
+        _settings.Save();
+    }
+
+    private void ScaleSlider_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) => _draggingScale = true;
+
+    private void ScaleSlider_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        _draggingScale = false;
+        ApplyScale(Math.Round(ScaleSlider.Value, 2), resizeWindow: true);
         _settings.Save();
     }
 
