@@ -26,6 +26,13 @@ jobs:
           $v = "${{ github.ref_name }}".TrimStart("v")
           "VERSION=$v" >> $env:GITHUB_ENV
 
+      - name: Check release notes
+        shell: pwsh
+        run: |
+          $notes = "release-notes/${{ env.VERSION }}.md"
+          if (-not (Test-Path $notes)) { throw "Write $notes before tagging." }
+          if (-not (Select-String -Path $notes -Pattern '^\*\*Codename:\*\*' -Quiet)) { throw "$notes needs a **Codename:** line." }
+
       - name: Publish app
         run: dotnet publish src/ToDuneList/ToDuneList.csproj -c Release -r win-x64 --no-self-contained -p:Version=${{ env.VERSION }} -o publish
 
@@ -47,3 +54,8 @@ jobs:
           vpk upload github -o releases --repoUrl https://github.com/${{ github.repository }}
           --token ${{ secrets.GITHUB_TOKEN }} --publish --merge
           --releaseName "To-Dune List ${{ env.VERSION }}" --tag ${{ github.ref_name }}
+
+      - name: Add release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit ${{ github.ref_name }} --repo ${{ github.repository }} --notes-file release-notes/${{ env.VERSION }}.md
