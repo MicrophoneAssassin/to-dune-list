@@ -2,11 +2,11 @@
 
 # To-Dune List
 
-A shared checklist and notepad that floats over Dune: Awakening, so you and your friends can see what to do next without alt-tabbing.
+A checklist and notepad that floats over Dune: Awakening, so you can see what to do next without alt-tabbing. Use it on your own, or share it so you and your friends all see the same list.
 
 - **List:** add next steps, tick them off, double-click to edit, delete with undo.
-- **Notes:** one shared notepad for coordinates, base codes, who's farming what.
-- **Shared:** the list lives in a Google Sheet or a free Firebase database that you own. Changes reach everyone within a few seconds (Sheet) or under a second (Firebase).
+- **Notes:** a notepad for coordinates, base codes, who's farming what.
+- **Solo or co-op:** the list lives in a Google Sheet or a free Firebase database that you own. Playing alone, just keep the link to yourself. Playing together, send it to your friends: changes reach everyone within a few seconds (Sheet) or under a second (Firebase).
 - **Overlay:** see-through, always on top, clicks pass straight through to the game.
 - **One hotkey** (`\` by default, change it in Settings): press to edit, press again to pin it back over the game. While the app runs, that key is reserved for it, so `\` can't be typed elsewhere; pick another key in Settings if you need it.
 
@@ -16,7 +16,7 @@ It never touches the game: no injection, no memory reading, no packet capture. I
 
 1. Download `ToDuneList-win-Setup.exe` from the [latest release](../../releases/latest).
 2. Run it. Windows may say "Windows protected your PC" because the installer isn't code-signed: click **More info → Run anyway**.
-3. Paste the list link your friend sent you and click **Join list**.
+3. If a friend sent you a list link, paste it and click **Join list**. Otherwise, set up your own list (below).
 
 The app updates itself from this repo's releases. Updates install when you quit the app, or right away with **Restart to update** in the tray menu.
 
@@ -35,9 +35,9 @@ Run the game in **borderless windowed** mode; true fullscreen hides every overla
 | Change hotkey, name, size, opacity | The ⚙ button |
 | Fetch the list again right now | **Resync**, bottom right while editing |
 
-## Setting up a list (only the person who starts it)
+## Setting up a list
 
-Pick one. Everyone else just pastes the list link you send them.
+Pick one. Playing solo, this is all the setup there is. Playing with friends, only one of you does this; everyone else just pastes the list link you send them.
 
 | | Google Sheet | Firebase |
 |---|---|---|
@@ -55,7 +55,7 @@ Pick one. Everyone else just pastes the list link you send them.
 5. Set **Execute as: Me** and **Who has access: Anyone**, then click **Deploy**.
 6. Google asks you to authorize the script. Pick your account. Because the script is yours and not published, Google warns "Google hasn't verified this app": click **Advanced → Go to (your project) (unsafe)**, then **Allow**. The script can only access this one Sheet.
 7. Copy the **Web app URL**. It looks like `https://script.google.com/macros/s/AKfy…/exec`.
-8. In To-Dune List, paste it in **Connect a list** and click **Join list**. That URL is your list link: send it to your friend.
+8. In To-Dune List, paste it in **Connect a list** and click **Join list**. That URL is your list link: if you're playing with friends, send it to them.
 
 The Sheet gets two tabs, **Items** and **Notes**. You can tick checkboxes, edit text, or type a new item in the **text** column, and the app picks it up within a few seconds. Leave the `id` and `at` columns alone.
 
@@ -68,13 +68,13 @@ If you later change the script, use **Deploy → Manage deployments → Edit →
 3. Open the database's **Rules** tab, replace everything with the contents of [`firebase/database.rules.json`](firebase/database.rules.json), and click **Publish**.
 4. Copy the database URL shown at the top of the **Data** tab. It looks like `https://your-project-default-rtdb.firebaseio.com/` or `https://your-project-default-rtdb.europe-west1.firebasedatabase.app/`.
 5. In To-Dune List, paste it under **Or start a list in Firebase** and click **Create new list**.
-6. Open ⚙ Settings, click **Copy** next to the list link and send it to your friend.
+6. Playing with friends? Open ⚙ Settings, click **Copy** next to the list link and send it to them.
 
-The free Spark plan is far more than two players need.
+The free Spark plan is far more than a solo player or a small group needs.
 
 ### Privacy
 
-Anyone with a list link can read and change that list, so share it only with people you play with. Firebase links use long random codes and nobody can browse the database to find them; a Google Sheet web app link is just as hard to guess. To cut someone off, start a new list and share the new link (for a Sheet, you can also **Deploy → Manage deployments → Archive**).
+Anyone with a list link can read and change that list, so share it only with people you play with (or nobody, if you play solo). Firebase links use long random codes and nobody can browse the database to find them; a Google Sheet web app link is just as hard to guess. To cut someone off, start a new list and share the new link (for a Sheet, you can also **Deploy → Manage deployments → Archive**).
 
 ## Building from source
 
