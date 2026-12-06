@@ -62,8 +62,8 @@ dotnet run --project src/ToDuneList
 Push a version tag. GitHub Actions builds the installer with [Velopack](https://velopack.io) and publishes the release:
 
 ```powershell
-git tag v0.0.2
-git push origin v0.0.2
+git tag v0.0.3
+git push origin v0.0.3
 ```
 
 The update check in `src/ToDuneList/MainWindow.xaml.cs` (`RepoUrl`) must point at this repository.
