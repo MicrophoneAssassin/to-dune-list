@@ -1,3 +1,5 @@
+![To-Dune List: a shared checklist that floats over Dune: Awakening](docs/banner.png)
+
 # To-Dune List
 
 A shared checklist and notepad that floats over Dune: Awakening, so you and your friends can see what to do next without alt-tabbing.
