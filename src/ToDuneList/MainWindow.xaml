@@ -117,8 +117,11 @@
       </Border>
 
       <!-- Settings -->
-      <Border x:Name="SettingsPanel" Grid.Row="1" Visibility="Collapsed" Padding="12,10" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
-        <StackPanel>
+      <!-- Covers the list while open, and scrolls if the window is short. -->
+      <Border x:Name="SettingsPanel" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="1" Visibility="Collapsed" Background="{StaticResource Panel}"
+              BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="12,10">
           <TextBlock Text="Your name" Foreground="{StaticResource Soft}" FontSize="12"/>
           <TextBox x:Name="NameBox" MaxLength="40" Margin="0,3,0,10" LostKeyboardFocus="NameBox_LostFocus"/>
 
@@ -147,8 +150,22 @@
             <Button Style="{StaticResource LinkBtn}" Content="Switch list…" Click="SwitchList_Click"/>
             <Button Style="{StaticResource LinkBtn}" Content="Quit app" Click="Quit_Click"/>
           </WrapPanel>
-          <TextBlock x:Name="VersionText" Foreground="{StaticResource Soft}" FontSize="11" Margin="4,6,0,0"/>
+
+          <!-- About / updates -->
+          <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="8,0,0,0">
+                <Button x:Name="CheckUpdatesBtn" Style="{StaticResource GhostBtn}" Content="Check for updates" Click="CheckUpdates_Click"/>
+                <Button x:Name="RestartUpdateBtn" Style="{StaticResource PrimaryBtn}" Content="Restart to update" Margin="0,6,0,0" Visibility="Collapsed" Click="RestartUpdate_Click"/>
+              </StackPanel>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="VersionText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock x:Name="UpdateStatus" Foreground="{StaticResource Soft}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
         </StackPanel>
+        </ScrollViewer>
       </Border>
 
       <!-- Main content -->

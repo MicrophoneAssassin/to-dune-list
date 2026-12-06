@@ -357,22 +357,63 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------ updates
 
-    private async Task CheckForUpdatesAsync()
+    private bool _checkingUpdates;
+
+    /// <summary>Runs at launch (quietly) and from the Check for updates button (reports every outcome).</summary>
+    private async Task CheckForUpdatesAsync(bool manual = false)
     {
+        if (_checkingUpdates) return;
+        try { _updates ??= new UpdateManager(new GithubSource(RepoUrl, null, false)); }
+        catch { VersionText.Text = "To-Dune List"; UpdateStatus.Text = "Updates aren't available for this copy."; CheckUpdatesBtn.IsEnabled = false; return; }
+
+        if (!_updates.IsInstalled)
+        {
+            VersionText.Text = "Development build";
+            UpdateStatus.Text = "Updates only work in an installed copy.";
+            CheckUpdatesBtn.IsEnabled = false;
+            return;
+        }
+        VersionText.Text = $"To-Dune List {_updates.CurrentVersion}";
+        if (_pendingUpdate != null) { ShowUpdateReady(); return; }
+
+        _checkingUpdates = true;
+        CheckUpdatesBtn.IsEnabled = false;
+        if (manual) UpdateStatus.Text = "Checking…";
         try
         {
-            _updates = new UpdateManager(new GithubSource(RepoUrl, null, false));
-            if (!_updates.IsInstalled) { VersionText.Text = "Development build"; return; }
-            VersionText.Text = $"Version {_updates.CurrentVersion}";
             var info = await _updates.CheckForUpdatesAsync();
-            if (info == null) return;
+            if (info == null)
+            {
+                UpdateStatus.Text = $"Up to date (checked {DateTime.Now:t}).";
+                return;
+            }
+            UpdateStatus.Text = $"Downloading {info.TargetFullRelease.Version}…";
             await _updates.DownloadUpdatesAsync(info);
             _pendingUpdate = info;
-            if (_updateItem != null) _updateItem.Visible = true;
-            VersionText.Text = $"Version {_updates.CurrentVersion} · {info.TargetFullRelease.Version} installs when you quit";
+            ShowUpdateReady();
         }
-        catch { /* offline or no releases yet: try again next launch */ }
+        catch
+        {
+            // Offline, GitHub unreachable, or no releases yet.
+            UpdateStatus.Text = manual ? "Couldn't reach GitHub. Check your connection and try again." : "";
+        }
+        finally
+        {
+            _checkingUpdates = false;
+            CheckUpdatesBtn.IsEnabled = true;
+        }
     }
+
+    private void ShowUpdateReady()
+    {
+        if (_pendingUpdate == null) return;
+        UpdateStatus.Text = $"Version {_pendingUpdate.TargetFullRelease.Version} is ready. It installs when you quit, or restart now.";
+        RestartUpdateBtn.Visibility = Visibility.Visible;
+        if (_updateItem != null) _updateItem.Visible = true;
+    }
+
+    private void CheckUpdates_Click(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(manual: true);
+    private void RestartUpdate_Click(object sender, RoutedEventArgs e) => RestartToUpdate();
 
     private void RestartToUpdate()
     {
