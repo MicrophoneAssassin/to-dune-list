@@ -7,7 +7,7 @@ namespace ToDuneList;
 public enum SyncState { Connecting, Live, Offline, Denied }
 
 /// <summary>
-/// Where a shared list lives. The list is a small JSON tree:
+/// Where a list lives: a file on this PC, a Google Sheet or Firebase. The list is a small JSON tree:
 /// { "items": { id: { text, done, by, at, doneBy?, doneAt? } }, "notes": { text, by, at } }
 /// </summary>
 public interface IListBackend : IDisposable
@@ -34,11 +34,13 @@ public static class ListBackends
     public static string Normalize(string url)
     {
         url = url.Trim();
+        if (LocalBackend.IsLocal(url)) return LocalBackend.Link;
         return SheetBackend.IsSheetUrl(url) ? SheetBackend.Normalize(url) : SyncClient.Normalize(url);
     }
 
-    public static bool LooksValid(string url) => SheetBackend.LooksValid(url) || SyncClient.LooksValid(url);
+    public static bool LooksValid(string url) => LocalBackend.IsLocal(url) || SheetBackend.LooksValid(url) || SyncClient.LooksValid(url);
 
     public static IListBackend Create(string url) =>
+        LocalBackend.IsLocal(url) ? new LocalBackend() :
         SheetBackend.IsSheetUrl(url) ? new SheetBackend(url) : new SyncClient(url);
 }

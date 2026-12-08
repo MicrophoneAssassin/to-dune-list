@@ -178,7 +178,7 @@ public sealed class SheetBackend : IListBackend
         }
     }
 
-    private static void ApplyLocal(JsonObject tree, string op, string path, JsonNode? value)
+    internal static void ApplyLocal(JsonObject tree, string op, string path, JsonNode? value)
     {
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0) return;

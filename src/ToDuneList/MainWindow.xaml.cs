@@ -529,7 +529,7 @@ public partial class MainWindow : Window
         _applyingRemote = true; NotesBox.Text = ""; _applyingRemote = false; _notesDirty = false; _notesBase = "";
         _settings.ListUrl = ListBackends.Normalize(url);
         _settings.Save();
-        LinkBox.Text = _settings.ListUrl;
+        ShowListLink();
         _sync = ListBackends.Create(_settings.ListUrl);
         _sync.Changed += tree => Dispatcher.BeginInvoke(() => ApplySnapshot(tree));
         _sync.StateChanged += (state, msg) => Dispatcher.BeginInvoke(() => OnSyncState(state, msg));
@@ -686,6 +686,7 @@ public partial class MainWindow : Window
         if (_sync == null) return;
         try { await op(_sync); }
         catch (UnauthorizedAccessException ex) { SetStatus(ex.Message); }
+        catch (System.IO.IOException ex) { SetStatus(ex.Message); }
         catch { SetStatus("Couldn't save. Check your connection and try again."); }
     }
 
@@ -1095,7 +1096,7 @@ public partial class MainWindow : Window
         if (open)
         {
             NameBox.Text = _settings.Name;
-            LinkBox.Text = _settings.ListUrl ?? "";
+            ShowListLink();
             var (k, m) = CurrentHotkey();
             HotkeyBtn.Content = HotkeyLabel(k, m);
             ShowPinnedViewChoice();
@@ -1159,9 +1160,32 @@ public partial class MainWindow : Window
         if (IsLoaded) _settings.Save();
     }
 
+    /// <summary>Settings shows the share link, or for a list on this PC, where its file is.</summary>
+    private void ShowListLink()
+    {
+        bool local = LocalBackend.IsLocal(_settings.ListUrl);
+        LinkLabel.Text = local ? "Saved in a file on this PC. Only you see it." : "List link (share it to play together)";
+        LinkBox.Text = local ? LocalBackend.FilePath : _settings.ListUrl ?? "";
+        LinkBtn.Content = local ? "Show" : "Copy";
+        LinkBox.ToolTip = local ? LocalBackend.FilePath : null;
+        // A long path is most useful from its end ("…\list.json").
+        Dispatcher.BeginInvoke(() => LinkBox.ScrollToHorizontalOffset(local ? double.MaxValue : 0), DispatcherPriority.ContextIdle);
+    }
+
     private void CopyLink_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_settings.ListUrl)) return;
+        if (LocalBackend.IsLocal(_settings.ListUrl))
+        {
+            var file = LocalBackend.FilePath;
+            try
+            {
+                if (System.IO.File.Exists(file)) System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{file}\"");
+                else System.Diagnostics.Process.Start("explorer.exe", $"\"{AppSettings.Folder}\"");
+            }
+            catch { SetStatus("Couldn't open File Explorer."); }
+            return;
+        }
         try { Clipboard.SetText(_settings.ListUrl); SetStatus("Link copied. Send it to your friend."); } catch { }
     }
 
@@ -1203,6 +1227,12 @@ public partial class MainWindow : Window
         JoinBox.Text = "";
         Connect(url);
         SetStatus("Joined. Connecting…");
+    }
+
+    private void UseLocal_Click(object sender, RoutedEventArgs e)
+    {
+        Connect(LocalBackend.Link);
+        SetStatus("Your list is saved on this PC.");
     }
 
     private void CopyScript_Click(object sender, RoutedEventArgs e)

@@ -165,9 +165,9 @@
             <TextBlock Text="Only show while Dune: Awakening is running" TextWrapping="Wrap" FontSize="13"/>
           </DockPanel>
 
-          <TextBlock Text="List link (share it to play together)" TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="12"/>
+          <TextBlock x:Name="LinkLabel" Text="List link (share it to play together)" TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="12"/>
           <DockPanel Margin="0,3,0,6">
-            <Button DockPanel.Dock="Right" Style="{StaticResource GhostBtn}" Content="Copy" Margin="6,0,0,0" Click="CopyLink_Click"/>
+            <Button x:Name="LinkBtn" DockPanel.Dock="Right" Style="{StaticResource GhostBtn}" Content="Copy" Margin="6,0,0,0" Click="CopyLink_Click"/>
             <TextBox x:Name="LinkBox" IsReadOnly="True" FontSize="12"/>
           </DockPanel>
           <WrapPanel>
@@ -225,6 +225,11 @@
                        Text="Got a list link from your friend? Paste it here. It's a Firebase link containing /lists/, or a Google Sheet link from script.google.com ending in /exec."/>
             <TextBox x:Name="JoinBox" FontSize="12"/>
             <Button Style="{StaticResource PrimaryBtn}" Content="Join list" HorizontalAlignment="Left" Margin="0,8,0,18" Click="Join_Click"/>
+
+            <TextBlock Text="Just you? Keep it on this PC" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="13" Margin="0,0,0,8"
+                       Text="No account and no internet needed. The list and notes are saved in a file on this computer, and only you see them."/>
+            <Button Style="{StaticResource GhostBtn}" Content="Use a list on this PC" HorizontalAlignment="Left" Margin="0,0,0,18" Click="UseLocal_Click"/>
 
             <TextBlock Text="Start a list in a Google Sheet" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,4"/>
             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Soft}" FontSize="13" Margin="0,0,0,8">

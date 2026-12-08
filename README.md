@@ -7,7 +7,7 @@ A checklist and notepad that floats over Dune: Awakening, so you can see what to
 - **List:** add next steps, tick them off, drag to reorder, double-click to edit, delete with undo.
 - **Subtasks:** break a step into smaller ones. Hover an item and click **+**; the parent shows progress like "1/3 done".
 - **Notes:** a notepad for coordinates, base codes, who's farming what.
-- **Solo or co-op:** the list lives in a Google Sheet or a free Firebase database that you own. Playing alone, just keep the link to yourself. Playing together, send it to your friends: changes reach everyone within a few seconds (Sheet) or under a second (Firebase).
+- **Solo or co-op:** playing alone, keep the list in a file on your PC: no account, works offline. Playing together, keep it in a Google Sheet or a free Firebase database that you own and send the link to your friends: changes reach everyone within a few seconds (Sheet) or under a second (Firebase).
 - **Overlay:** see-through, always on top, clicks pass straight through to the game. While pinned it can show everything, hide done items, or just the next 3, and it can show itself only while Dune: Awakening is running.
 - **Quick add** (`Ctrl+\` by default): add an item from in-game without opening the list.
 - **Show / hide hotkey** (`\` by default, change it in Settings): press to edit, press again to pin it back over the game. While the app runs, that key is reserved for it, so `\` can't be typed elsewhere; pick another key in Settings if you need it.
@@ -18,7 +18,7 @@ It never touches the game: no injection, no memory reading, no packet capture. I
 
 1. Download `ToDuneList-win-Setup.exe` from the [latest release](../../releases/latest).
 2. Run it. Windows may say "Windows protected your PC" because the installer isn't code-signed: click **More info → Run anyway**.
-3. If a friend sent you a list link, paste it and click **Join list**. Otherwise, set up your own list (below).
+3. If a friend sent you a list link, paste it and click **Join list**. Playing solo, click **Use a list on this PC** and you're done. Otherwise, set up a shared list (below).
 
 The app updates itself from this repo's releases. Updates install when you quit the app, or right away with **Restart to update** in the tray menu.
 
@@ -41,14 +41,19 @@ Run the game in **borderless windowed** mode; true fullscreen hides every overla
 
 ## Setting up a list
 
-Pick one. Playing solo, this is all the setup there is. Playing with friends, only one of you does this; everyone else just pastes the list link you send them.
+Pick one. Playing with friends, only one of you sets up a Sheet or Firebase; everyone else just pastes the list link you send them.
 
-| | Google Sheet | Firebase |
-|---|---|---|
-| You need | A Google account | A Google account |
-| Setup | ~5 min: paste a script, deploy | ~5 min: create a database, paste rules |
-| Sync speed | A few seconds | Under a second |
-| See the list outside the app | Yes, it's a normal Sheet you can tick in | Only in the Firebase console |
+| | On this PC | Google Sheet | Firebase |
+|---|---|---|---|
+| For | Solo, offline | Solo or co-op | Solo or co-op |
+| You need | Nothing | A Google account | A Google account |
+| Setup | One click | ~5 min: paste a script, deploy | ~5 min: create a database, paste rules |
+| Sync speed | Doesn't sync | A few seconds | Under a second |
+| See the list outside the app | Yes, it's a JSON file | Yes, it's a normal Sheet you can tick in | Only in the Firebase console |
+
+### On this PC
+
+Click **Use a list on this PC** when you first start the app (or ⚙ Settings → **Switch list…** later). The list and notes are saved to `%APPDATA%\ToDuneList\list.json` as you go; ⚙ Settings → **Show** opens its folder. Back that file up to keep your list, and click **Resync** after editing it by hand. Switching to a shared list later starts that list empty; the file stays, so switching back brings your list back.
 
 ### Option A: Google Sheet
 

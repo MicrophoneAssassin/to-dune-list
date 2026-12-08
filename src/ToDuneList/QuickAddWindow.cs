@@ -75,7 +75,12 @@ public sealed class QuickAddWindow : Window
             else if (e.Key == Key.Escape) { e.Handled = true; Dismiss(restoreFocus: true); }
         };
         // Clicking somewhere else cancels; that click already chose where focus goes.
-        Deactivated += (_, _) => { if (IsVisible) Dismiss(restoreFocus: false); };
+        // Windows can send a stray deactivate while the box is taking focus from the game, so only
+        // cancel once another window really is in front.
+        Deactivated += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (IsVisible && Native.GetForegroundWindow() != new WindowInteropHelper(this).Handle) Dismiss(restoreFocus: false);
+        }, DispatcherPriority.Background);
         SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
@@ -92,9 +97,11 @@ public sealed class QuickAddWindow : Window
         Left = left; Top = top; Width = width;
         _box.Text = "";
         Show();
-        Native.ForceForeground(new WindowInteropHelper(this).Handle);
+        // The hotkey press lets this app take the foreground; only fall back to the forceful way if Windows refuses.
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (!Native.SetForegroundWindow(hwnd)) Native.ForceForeground(hwnd);
         Activate();
-        Dispatcher.BeginInvoke(() => _box.Focus(), DispatcherPriority.Input);
+        Dispatcher.BeginInvoke(() => { Activate(); _box.Focus(); Keyboard.Focus(_box); }, DispatcherPriority.Input);
     }
 
     private void Dismiss(bool restoreFocus)
