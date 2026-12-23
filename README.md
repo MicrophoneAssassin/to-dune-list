@@ -14,6 +14,17 @@ A checklist and notepad that floats over Dune: Awakening, so you can see what to
 
 It never touches the game: no injection, no memory reading, no packet capture. It's an ordinary window drawn on top, like Discord's or OBS's.
 
+## Gallery
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/list.png" width="300" alt="Editing the list"><br>Editing the list</td>
+    <td align="center"><img src="docs/screenshots/pinned-next-3.png" width="300" alt="Pinned, showing the next 3"><br>Pinned, showing the next 3</td>
+  </tr>
+</table>
+
+[See notes, settings and setup in the gallery](GALLERY.md)
+
 ## Install
 
 1. Download `ToDuneList-win-Setup.exe` from the [latest release](../../releases/latest).
